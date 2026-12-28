@@ -351,7 +351,8 @@ void validateTolerancePaths(const std::string& basePath,
             out.push_back(std::move(d));
             continue;
         }
-        if (subHasNum && leaf->kind != Value::Kind::Float) {
+        if (subHasNum && leaf->kind != Value::Kind::Float
+                      && leaf->kind != Value::Kind::Half) {
             Diagnostic d;
             d.path = fullPath;
             d.expectedText = "floating-point leaf for abs/rel/ulp tolerance";

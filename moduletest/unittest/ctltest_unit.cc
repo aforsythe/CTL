@@ -486,6 +486,16 @@ void testValidateTolerancePaths()
         CHECK(!out.empty());
     }
 
+    // half is floating point too, so a per_field limit on it is valid.
+    {
+        Tolerance t;
+        t.per_field["return"].abs = 1.0e-4;
+        Value shape = Value::makeMap({ {"return", Value::makeHalf(0.5)} });
+        std::vector<Diagnostic> out;
+        validateTolerancePaths("", t, shape, out);
+        CHECK(out.empty());
+    }
+
     // per_field pointing at a non-FP leaf (bool/int/string): diagnostic.
     {
         Tolerance t;
