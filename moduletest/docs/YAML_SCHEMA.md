@@ -4,6 +4,10 @@ This document defines every key that a ctltest suite YAML may contain.
 It describes the shape v1.1 accepts; anything else is a load-time error
 reported as `file:line:col: message`.
 
+To reuse a block, name it with a YAML anchor where it first appears
+(`tolerance: &tight { abs: 1.0e-7 }`) and repeat it with `tolerance: *tight`.
+A spare top-level key that only holds anchors is an unknown key and fails.
+
 If you're new to ctltest, read [`QUICKSTART.md`](./QUICKSTART.md) first.
 
 ---

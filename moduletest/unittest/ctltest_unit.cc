@@ -2253,18 +2253,16 @@ void testYamlLoaderTagsAndAnchors()
 {
     Section s("YamlLoader anchors");
 
-    // Define a tolerance block once, alias it from two cases. Both cases
-    // must end up with the same effective tolerance.
+    // Name a tolerance block where it is first used, then reuse it. Both
+    // cases must end up with the same effective tolerance.
     std::string body =
         "version: 1\n"
         "modules: [st_scalar]\n"
-        "tolerance_anchor: &tol\n"
-        "  abs: 1.0e-4\n"
         "tests:\n"
         "  - id: a\n"
         "    function: st_scalar::identity_f\n"
         "    inputs: { x: 0.25 }\n"
-        "    tolerance: *tol\n"
+        "    tolerance: &tol { abs: 1.0e-4 }\n"
         "    oracle: { inline: { return: 0.25 } }\n"
         "  - id: b\n"
         "    function: st_scalar::identity_f\n"
@@ -2365,25 +2363,48 @@ void testYamlLoaderImageUlpPrecision()
 
 void testYamlLoaderUnknownKeys()
 {
-    Section s("YamlLoader unknown keys (permissive)");
+    Section s("YamlLoader unknown keys");
 
-    // Document the loader's behavior on unknown keys: it parses the known
-    // schema and silently ignores extra keys at suite + test level. This
-    // test pins the lenient contract -- tighten it in a future schema bump.
-    std::string body =
+    // Each suite has one misspelled or misplaced key. The error has to name it.
+    const std::string head =
         "version: 1\n"
-        "modules: [st_scalar]\n"
-        "extra_top_level_key: hello\n"
+        "modules: [m]\n";
+    const std::string test =
         "tests:\n"
         "  - id: a\n"
-        "    function: st_scalar::identity_f\n"
-        "    inputs: { x: 0.25 }\n"
-        "    oracle: { inline: { return: 0.25 } }\n"
-        "    extra_test_key: 42\n";
-    std::string p = writeTempFile(body, "unknown_keys.yaml");
-    Suite suite = loadSuite(p);
-    CHECK_EQ(suite.tests.size(), size_t(1));
-    CHECK(suite.tests[0].id == "a");
+        "    function: m::f\n";
+    const std::string expect = "    oracle: { inline: { return: 1.0 } }\n";
+
+    CHECK_EQ(loadErrorText(head + test + expect), std::string());
+
+    const std::vector<std::pair<std::string, std::string>> bad = {
+        { "module_path", head + "module_path: [.]\n" + test + expect },
+        { "tolerence",   head + "defaults: { tolerence: { abs: 1.0 } }\n" + test + expect },
+        { "tolerence",   head + test + "    tolerence: { abs: 1.0 }\n" + expect },
+        { "max_failing", head + test + "    oracle: { inline: { return: 1.0 }, max_failing: 1 }\n" },
+        { "writeable",   head + test + "    oracle: { snapshot: { path: s.yaml, writeable: true } }\n" },
+        { "stric",       head + test + "    mode: sweep\n    sweep: { inputs: i.csv, stric: true }\n"
+                                       "    oracle: { csv: e.csv }\n" },
+        { "ulp_precison", head + test + "    mode: image\n    image: { input: i.exr, ulp_precison: float }\n"
+                                        "    oracle: { exr: e.exr }\n" },
+        // A block that belongs to another mode.
+        { "mode: sweep", head + test + "    sweep: { inputs: i.csv }\n" + expect },
+        { "mode: image", head + test + "    image: { input: i.exr }\n" + expect },
+    };
+    for (const auto& c : bad) CHECK_CONTAINS(loadErrorText(c.second), c.first);
+}
+
+void testYamlLoaderDuplicateIds()
+{
+    Section s("YamlLoader duplicate ids");
+
+    const std::string one =
+        "  - id: same_name\n"
+        "    function: m::f\n"
+        "    oracle: { inline: { return: 1.0 } }\n";
+    const std::string err = loadErrorText("version: 1\nmodules: [m]\ntests:\n" + one + one);
+    CHECK_CONTAINS(err, "duplicate test id 'same_name'");
+    CHECK_CONTAINS(err, ":7:");   // line of the second one
 }
 
 // ---------------------------------------------------------------- harness
@@ -2452,6 +2473,7 @@ int main(int argc, char* argv[])
     if (want("YamlLoaderMissingRequiredFields"))    TEST(testYamlLoaderMissingRequiredFields);
     if (want("YamlLoaderImageUlpPrecision"))        TEST(testYamlLoaderImageUlpPrecision);
     if (want("YamlLoaderUnknownKeys"))              TEST(testYamlLoaderUnknownKeys);
+    if (want("YamlLoaderDuplicateIds"))             TEST(testYamlLoaderDuplicateIds);
 
     if (g_failures == 0) {
         std::cout << "all unit tests passed" << std::endl;

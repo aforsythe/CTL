@@ -2,7 +2,9 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <algorithm>
 #include <filesystem>
+#include <set>
 #include <sstream>
 
 namespace ctltest {
@@ -34,6 +36,20 @@ const YAML::Node require(const YAML::Node& parent, const char* key, const std::s
         fail(path, parent, std::string("missing required key '") + key + "'");
     }
     return parent[key];
+}
+
+// Fail on any key that is not in `allowed`. A misspelled key would otherwise
+// be ignored, and the test would run without the setting its author wrote.
+void rejectUnknownKeys(const std::string& path, const YAML::Node& map,
+                       const std::string& where,
+                       const std::vector<std::string>& allowed) {
+    for (const auto& kv : map) {
+        const std::string key = kv.first.IsScalar() ? kv.first.Scalar() : "(not a string)";
+        if (std::find(allowed.begin(), allowed.end(), key) != allowed.end()) continue;
+        std::string msg = "unknown key '" + key + "' in " + where + "; allowed keys:";
+        for (const auto& a : allowed) msg += " " + a;
+        fail(path, kv.first, msg);
+    }
 }
 
 Value parseValue(const std::string& path, const YAML::Node& n) {
@@ -109,6 +125,8 @@ Tolerance parseTolerance(const std::string& path, const YAML::Node& n) {
 
 OracleSpec parseOracle(const std::string& yamlPath, const YAML::Node& n) {
     if (!n.IsMap()) fail(yamlPath, n, "oracle must be a map with exactly one of {inline, csv}");
+    rejectUnknownKeys(yamlPath, n, "oracle",
+                      {"inline", "csv", "exr", "snapshot", "max_failing_pixels"});
     OracleSpec o;
     int formCount = 0;
     if (n["inline"]) {
@@ -153,6 +171,7 @@ OracleSpec parseOracle(const std::string& yamlPath, const YAML::Node& n) {
         if (sn.IsScalar()) {
             pathStr = sn.as<std::string>();
         } else if (sn.IsMap()) {
+            rejectUnknownKeys(yamlPath, sn, "oracle.snapshot", {"path", "writable"});
             if (!sn["path"]) fail(yamlPath, sn, "oracle.snapshot map requires 'path'");
             pathStr = sn["path"].as<std::string>();
             if (sn["writable"]) o.snapshotWritable = sn["writable"].as<bool>();
@@ -175,6 +194,8 @@ OracleSpec parseOracle(const std::string& yamlPath, const YAML::Node& n) {
 
 ImageSpec parseImage(const std::string& yamlPath, const YAML::Node& n) {
     if (!n.IsMap()) fail(yamlPath, n, "image must be a map with keys {input, input_channels?, output_channels?}");
+    rejectUnknownKeys(yamlPath, n, "image",
+                      {"input", "input_channels", "output_channels", "ulp_precision"});
     ImageSpec s;
     const YAML::Node inp = require(n, "input", yamlPath);
     fs::path p = inp.as<std::string>();
@@ -216,6 +237,7 @@ ImageSpec parseImage(const std::string& yamlPath, const YAML::Node& n) {
 
 SweepSpec parseSweep(const std::string& yamlPath, const YAML::Node& n) {
     if (!n.IsMap()) fail(yamlPath, n, "sweep must be a map with keys {inputs, strict?}");
+    rejectUnknownKeys(yamlPath, n, "sweep", {"inputs", "strict"});
     SweepSpec s;
     const YAML::Node inp = require(n, "inputs", yamlPath);
     fs::path p = inp.as<std::string>();
@@ -241,6 +263,8 @@ Suite loadSuite(const std::string& yamlPath) {
     if (!root.IsMap()) {
         failAt(yamlPath, 1, 1, "top-level document must be a map");
     }
+    rejectUnknownKeys(yamlPath, root, "the suite",
+                      {"version", "suite", "modules", "module_paths", "defaults", "tests"});
 
     Suite suite;
     suite.sourcePath = fs::absolute(yamlPath).string();
@@ -275,6 +299,7 @@ Suite loadSuite(const std::string& yamlPath) {
     // Suite-wide defaults.
     if (root["defaults"]) {
         const YAML::Node def = root["defaults"];
+        rejectUnknownKeys(yamlPath, def, "defaults", {"tolerance"});
         if (def["tolerance"]) suite.defaultTolerance = parseTolerance(yamlPath, def["tolerance"]);
     }
 
@@ -284,8 +309,13 @@ Suite loadSuite(const std::string& yamlPath) {
         fail(yamlPath, tests, "'tests' must be a non-empty sequence");
     }
 
+    std::set<std::string> seenIds;
     for (const auto& tn : tests) {
         if (!tn.IsMap()) fail(yamlPath, tn, "each test must be a map");
+        rejectUnknownKeys(yamlPath, tn, "test",
+                          {"id", "description", "mode", "function", "returns_name", "inputs",
+                           "sweep", "image", "tolerance", "oracle", "ignore_outputs", "tags",
+                           "known_failure"});
         TestCase tc;
         tc.suite = suite.name;
         tc.mode  = TestCase::Mode::Unit;
@@ -293,6 +323,9 @@ Suite loadSuite(const std::string& yamlPath) {
         tc.extraModules = suite.modules;
 
         tc.id = require(tn, "id", yamlPath).as<std::string>();
+        if (!seenIds.insert(tc.id).second) {
+            fail(yamlPath, tn["id"], "duplicate test id '" + tc.id + "'");
+        }
         if (tn["description"]) tc.description = tn["description"].as<std::string>();
 
         if (tn["mode"]) {
@@ -302,6 +335,13 @@ Suite loadSuite(const std::string& yamlPath) {
             else if (mode == "image")      tc.mode = TestCase::Mode::Image;
             else if (mode == "ctl_native") tc.mode = TestCase::Mode::CtlNative;
             else fail(yamlPath, tn["mode"], "unknown mode '" + mode + "' (expected: unit, sweep, image, ctl_native)");
+        }
+
+        if (tn["sweep"] && tc.mode != TestCase::Mode::Sweep) {
+            fail(yamlPath, tn["sweep"], "a 'sweep' block needs 'mode: sweep'");
+        }
+        if (tn["image"] && tc.mode != TestCase::Mode::Image) {
+            fail(yamlPath, tn["image"], "an 'image' block needs 'mode: image'");
         }
 
         const std::string fn = require(tn, "function", yamlPath).as<std::string>();

@@ -65,8 +65,8 @@ Before you commit a new YAML test, walk this list:
 
 1. **Does every non-defaulted CTL output appear in `oracle.inline` (or
    a CSV column, or an EXR channel)?** Missing outputs are a load-time
-   error -- add `oracle.ignore_outputs: [...]` if you deliberately don't
-   want to check one.
+   error -- add `ignore_outputs: [...]` to the test if you deliberately
+   don't want to check one.
 2. **Do your tolerances live on FP leaves?** `abs`/`rel`/`ulp` on bool
    / int / string leaves are a load-time error. Integer and string
    compares are always exact; add a `normalize: {trim, case_insensitive}`
