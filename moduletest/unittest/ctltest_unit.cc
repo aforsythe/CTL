@@ -2163,6 +2163,15 @@ void testCliBadArgs()
 
 // ---------------------------------------------------------------- YAML edge cases
 
+// Load `body` as a suite and return the error text, or "" if it loads.
+std::string loadErrorText(const std::string& body)
+{
+    const std::string p = writeTempFile(body, "load_error.yaml");
+    try { loadSuite(p); }
+    catch (const LoadError& e) { return e.what(); }
+    return "";
+}
+
 void testYamlLoaderTagsAndAnchors()
 {
     Section s("YamlLoader anchors");
@@ -2251,6 +2260,32 @@ void testYamlLoaderMissingRequiredFields()
     }
 }
 
+void testYamlLoaderImageUlpPrecision()
+{
+    Section s("YamlLoader image ulp_precision");
+
+    auto body = [](const std::string& tolerance, const std::string& imageExtra) {
+        return "version: 1\n"
+               "modules: [st_image]\n"
+               "tests:\n"
+               "  - id: a\n"
+               "    mode: image\n"
+               "    function: st_image::rgb_gain\n"
+               "    image: { input: in.exr" + imageExtra + " }\n"
+               "    tolerance: " + tolerance + "\n"
+               "    oracle: { exr: ref.exr }\n";
+    };
+
+    // `ulp` needs ulp_precision wherever it is written.
+    CHECK_CONTAINS(loadErrorText(body("{ ulp: 1 }", "")), "ulp_precision");
+    CHECK_CONTAINS(loadErrorText(body("{ per_channel: { R: { ulp: 1 } } }", "")), "ulp_precision");
+    CHECK_CONTAINS(loadErrorText(body("{ per_field: { R_out: { ulp: 1 } } }", "")), "ulp_precision");
+
+    // With ulp_precision, or without any `ulp`, the suite loads.
+    CHECK_EQ(loadErrorText(body("{ per_channel: { R: { ulp: 1 } } }", ", ulp_precision: float")), std::string());
+    CHECK_EQ(loadErrorText(body("{ per_channel: { R: { abs: 1.0e-3 } } }", "")), std::string());
+}
+
 void testYamlLoaderUnknownKeys()
 {
     Section s("YamlLoader unknown keys (permissive)");
@@ -2337,6 +2372,7 @@ int main(int argc, char* argv[])
     if (want("CliBadArgs"))                         TEST(testCliBadArgs);
     if (want("YamlLoaderTagsAndAnchors"))           TEST(testYamlLoaderTagsAndAnchors);
     if (want("YamlLoaderMissingRequiredFields"))    TEST(testYamlLoaderMissingRequiredFields);
+    if (want("YamlLoaderImageUlpPrecision"))        TEST(testYamlLoaderImageUlpPrecision);
     if (want("YamlLoaderUnknownKeys"))              TEST(testYamlLoaderUnknownKeys);
 
     if (g_failures == 0) {

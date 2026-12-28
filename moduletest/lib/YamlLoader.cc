@@ -351,14 +351,11 @@ Suite loadSuite(const std::string& yamlPath) {
         // In image mode, authors writing `ulp:` must opt into a precision
         // (see ImageSpec::ulpPrecision). Without this, `ulp: 1` is ambiguous
         // between half and float -- the plan resolves this at load time.
-        if (tc.mode == TestCase::Mode::Image && tc.tolerance.ulp) {
-            auto hasUlpInPerField = [](const Tolerance& t) {
-                for (const auto& kv : t.per_field) if (kv.second.ulp) return true;
-                for (const auto& kv : t.per_channel) if (kv.second.ulp) return true;
-                return false;
-            };
-            const bool ulpSomewhere = tc.tolerance.ulp || hasUlpInPerField(tc.tolerance);
-            if (ulpSomewhere && tc.image.ulpPrecision.empty()) {
+        if (tc.mode == TestCase::Mode::Image && tc.image.ulpPrecision.empty()) {
+            bool usesUlp = tc.tolerance.ulp.has_value();
+            for (const auto& kv : tc.tolerance.per_field)   usesUlp = usesUlp || kv.second.ulp;
+            for (const auto& kv : tc.tolerance.per_channel) usesUlp = usesUlp || kv.second.ulp;
+            if (usesUlp) {
                 fail(yamlPath, tn,
                      "image mode with ulp: tolerance requires image.ulp_precision "
                      "(float | native); half is not yet supported in v1.0");
