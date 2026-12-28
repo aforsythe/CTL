@@ -2095,8 +2095,31 @@ void testCliFilter()
         CmdResult r = runShell(cmd);
         CHECK_EQ(r.exitCode, 0);
         CHECK_CONTAINS(r.output, "alpha");
-        // beta should NOT appear in output (FilteringReporter suppresses it).
         CHECK(r.output.find("beta") == std::string::npos);
+    }
+
+    // A test left out by the filter does not run, so its failure can not
+    // change the exit code or the totals.
+    {
+        std::ofstream f(yaml, std::ios::app);
+        f << "  - id: broken\n"
+          << "    function: st_scalar::identity_f\n"
+          << "    inputs: { x: 0.25 }\n"
+          << "    oracle: { inline: { return: 0.75 } }\n";
+    }
+    CHECK_EQ(runShell(std::string(CTLTEST_CLI_BINARY) + " " + yaml).exitCode, 1);
+    {
+        CmdResult r = runShell(std::string(CTLTEST_CLI_BINARY) + " --filter alpha " + yaml);
+        CHECK_EQ(r.exitCode, 0);
+        CHECK_CONTAINS(r.output, "-- 1 case");
+        CHECK_CONTAINS(r.output, "summary: 1/1 passed");
+    }
+
+    // A filter that matches nothing is an error, not a silent success.
+    {
+        CmdResult r = runShell(std::string(CTLTEST_CLI_BINARY) + " --filter alhpa " + yaml);
+        CHECK_EQ(r.exitCode, 2);
+        CHECK_CONTAINS(r.output, "no test id matches 'alhpa'");
     }
 }
 

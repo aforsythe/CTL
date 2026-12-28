@@ -26,7 +26,7 @@ Results from multiple paths are aggregated into one reporter stream.
 - `0` if every case passed (or was a legitimate `skipped`).
 - `1` if any case ended in `failed`, `errored`, or `unexpectedPass`.
 - `2` on usage error (unknown flag, missing value, no inputs, unreadable
-  output file).
+  output file, a `--filter` that matches no case).
 
 `errored` includes YAML load errors, missing modules, and uncaught CTL
 runtime exceptions.
@@ -53,9 +53,10 @@ usage text) still go to stderr. Overwrites `FILE` if it exists.
 
 ### `--filter GLOB`
 
-Include only cases whose `id:` matches `GLOB` (shell-style: `*` and `?`).
-The filter applies per-case, not per-suite; the suite is still loaded
-and iterated, non-matching cases are just skipped.
+Run only the cases whose `id:` matches `GLOB` (shell-style: `*` and `?`).
+Other cases do not run and do not count toward the totals or the exit
+code. Every suite is still loaded, so a load error is still reported. If
+no `id:` matches, `ctltest` says so and exits with `2`.
 
 Examples:
 

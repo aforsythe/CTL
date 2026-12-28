@@ -10,7 +10,7 @@
 // Options:
 //   --reporter {console|tap|junit}   Default: console
 //   --output FILE                    Write reporter output to FILE. Default: stdout.
-//   --filter GLOB                    Include only cases whose id matches GLOB (shell-style).
+//   --filter GLOB                    Run only cases whose id matches GLOB (shell-style).
 //   --no-color                       Disable ANSI color in console reporter.
 //   --update-snapshots[=force]       Write snapshot oracles. `force` also overwrites existing.
 //   --allow-new-snapshots            Record missing snapshots on first run without failing.
@@ -178,29 +178,6 @@ std::vector<std::string> expandInputs(const std::vector<std::string>& inputs) {
     return out;
 }
 
-// Reporter wrapper that filters TestCases before handing them to the inner reporter.
-class FilteringReporter: public ctltest::Reporter {
-public:
-    FilteringReporter(ctltest::Reporter& inner, const std::string& glob)
-        : _inner(inner), _glob(glob) {}
-
-    void onSuiteBegin(const std::string& s, size_t n) override {
-        _inner.onSuiteBegin(s, n);
-    }
-    void onCaseResult(const ctltest::CaseResult& r) override {
-        if (!_glob.empty() && r.testcase && !matchesGlob(r.testcase->id, _glob))
-            return;
-        _inner.onCaseResult(r);
-    }
-    void onSuiteEnd(size_t p, size_t f, size_t e, size_t s, size_t u) override {
-        _inner.onSuiteEnd(p, f, e, s, u);
-    }
-
-private:
-    ctltest::Reporter& _inner;
-    std::string        _glob;
-};
-
 } // namespace
 
 int main(int argc, char** argv) {
@@ -265,12 +242,17 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        FilteringReporter filt(*reporter, opts.filter);
-        ctltest::Reporter& run = opts.filter.empty()
-            ? static_cast<ctltest::Reporter&>(*reporter)
-            : static_cast<ctltest::Reporter&>(filt);
+        if (!opts.filter.empty()) {
+            auto& tests = suite.tests;
+            tests.erase(std::remove_if(tests.begin(), tests.end(),
+                                       [&](const ctltest::TestCase& tc) {
+                                           return !matchesGlob(tc.id, opts.filter);
+                                       }),
+                        tests.end());
+            if (tests.empty()) continue;
+        }
 
-        const ctltest::RunCounts c = ctltest::runSuite(suite, run);
+        const ctltest::RunCounts c = ctltest::runSuite(suite, *reporter);
         totals.passed         += c.passed;
         totals.failed         += c.failed;
         totals.errored        += c.errored;
@@ -280,6 +262,12 @@ int main(int argc, char** argv) {
 
     if (tap)   tap->finalizePlan();
     if (junit) junit->finalize();
+
+    // Without this, a misspelled filter would run nothing and report success.
+    if (!opts.filter.empty() && totals.total() == 0) {
+        std::fprintf(stderr, "no test id matches '%s'\n", opts.filter.c_str());
+        return 2;
+    }
 
     return totals.nonPassing() == 0 ? 0 : 1;
 }
