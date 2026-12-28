@@ -2019,6 +2019,50 @@ void testRunSuiteEmpty()
     CHECK_CONTAINS(rep.events[1], "end:0/0/0/0/0");
 }
 
+void testRunSuiteCsvPerField()
+{
+    Section s("runSuite CSV rows with per_field");
+
+    struct VerdictReporter : Reporter {
+        void onSuiteBegin(const std::string&, size_t) override {}
+        void onCaseResult(const CaseResult& r) override { verdict = r.verdict; }
+        void onSuiteEnd(size_t, size_t, size_t, size_t, size_t) override {}
+        OracleVerdict verdict;
+    };
+
+    // identity_f returns its input, so row 0 is off by 1e-4 and row 1 by 1e-2.
+    TestCase tc = makeScalarCase("csv", 0.0, 0.0);
+    tc.mode = TestCase::Mode::Sweep;
+    tc.namedInputs.clear();
+    tc.sweep.inputsCsvPath = writeTempFile("x\n0.25\n0.5\n", "pf_inputs.csv");
+    tc.oracle.kind = OracleSpec::Kind::Csv;
+    tc.oracle.csvPath = writeTempFile("return\n0.2501\n0.51\n", "pf_expected.csv");
+
+    auto run = [&](const char* field, double absLimit) {
+        Suite suite;
+        suite.tests.push_back(tc);
+        suite.tests[0].tolerance.per_field[field].abs = absLimit;
+        VerdictReporter rep;
+        runSuite(suite, rep);
+        return rep.verdict;
+    };
+
+    // The limit applies to every row.
+    CHECK(run("return", 0.1).passed);
+
+    // A tighter limit fails only the row outside it, and names that row.
+    OracleVerdict one = run("return", 1.0e-3);
+    CHECK(!one.passed);
+    CHECK_EQ(one.failures.size(), size_t(1));
+    if (!one.failures.empty()) CHECK_EQ(one.failures[0].path, std::string("row[1].return"));
+
+    // A misspelled output name is reported instead of ignored.
+    OracleVerdict typo = run("retrun", 0.1);
+    CHECK(!typo.passed);
+    CHECK_EQ(typo.failures.size(), size_t(1));
+    if (!typo.failures.empty()) CHECK_CONTAINS(typo.failures[0].gotText, "does not resolve");
+}
+
 // ---------------------------------------------------------------- CLI subprocess
 
 namespace {
@@ -2390,6 +2434,7 @@ int main(int argc, char* argv[])
     if (want("RunSuiteCountsAndExit"))              TEST(testRunSuiteCountsAndExit);
     if (want("RunSuiteKnownFailureInversion"))      TEST(testRunSuiteKnownFailureInversion);
     if (want("RunSuiteEmpty"))                      TEST(testRunSuiteEmpty);
+    if (want("RunSuiteCsvPerField"))                TEST(testRunSuiteCsvPerField);
     if (want("CliFilter"))                          TEST(testCliFilter);
     if (want("CliReporterSelection"))               TEST(testCliReporterSelection);
     if (want("CliBadArgs"))                         TEST(testCliBadArgs);

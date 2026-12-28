@@ -201,6 +201,11 @@ OracleVerdict runSweep(const TestCase& tc, InterpRunner& interp) {
         return v;
     }
 
+    // per_field names an output ("return", "out.r"), never a row, so checking
+    // the names against the first row covers all of them.
+    validateTolerancePaths("", tc.tolerance, Value::makeMap(resultRows[0]), v.failures);
+    if (!v.failures.empty()) { v.passed = false; return v; }
+
     const Tolerance& baseTol = tc.tolerance;
     const std::string baseSource = "test.tolerance";
 
@@ -231,8 +236,14 @@ OracleVerdict runSweep(const TestCase& tc, InterpRunner& interp) {
                 v.failures.push_back(std::move(d));
                 continue;
             }
-            compareTyped(rowPrefix + "." + name, kv.second, it->second,
-                         baseTol, baseSource, v.failures);
+            // Compare under the plain output name so per_field entries match,
+            // then add the row to each message.
+            std::vector<Diagnostic> rowFailures;
+            compareTyped(name, kv.second, it->second, baseTol, baseSource, rowFailures);
+            for (auto& d : rowFailures) {
+                d.path = rowPrefix + "." + d.path;
+                v.failures.push_back(std::move(d));
+            }
         }
 
         // Per-row: every actual output must be addressed by a column or ignored.

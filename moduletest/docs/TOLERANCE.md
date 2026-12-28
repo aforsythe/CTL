@@ -104,6 +104,9 @@ per_field:
   return.v[2]:        { ulp: 1 }        # struct with array member
 ```
 
+With `mode: sweep`, a `per_field` entry applies to that output in every
+row of the CSV. Write `return`, not `row[3].return`.
+
 A path that doesn't resolve in the expected shape is a load-time error
 (`validateTolerancePaths` check). "Doesn't resolve" covers unknown keys,
 out-of-range indices, and intermediate kind mismatches.
