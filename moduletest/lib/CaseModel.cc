@@ -69,6 +69,9 @@ Tolerance Tolerance::merge(const Tolerance& base, const Tolerance& override_) {
     for (const auto& kv : override_.per_field) {
         out.per_field[kv.first] = merge(out.per_field[kv.first], kv.second);
     }
+    for (const auto& kv : override_.per_channel) {
+        out.per_channel[kv.first] = merge(out.per_channel[kv.first], kv.second);
+    }
     return out;
 }
 

@@ -345,6 +345,19 @@ void testToleranceMerge()
     with_pf.per_field["out/r"].abs = 3.0e-4;
     Tolerance merged_pf = Tolerance::merge(with_pf, override1);
     CHECK(merged_pf.per_field.count("out/r"));
+
+    // per_channel entries set on a test survive the merge. For a channel that
+    // both sides name, the test replaces only the limits it sets.
+    Tolerance suite_pc;
+    suite_pc.per_channel["R"].abs = 1.0e-3;
+    suite_pc.per_channel["R"].ulp = 9;
+    Tolerance test_pc;
+    test_pc.per_channel["R"].abs = 1.0e-5;
+    test_pc.per_channel["G"].ulp = 4;
+    Tolerance merged_pc = Tolerance::merge(suite_pc, test_pc);
+    CHECK(merged_pc.per_channel["R"].abs == 1.0e-5);
+    CHECK(merged_pc.per_channel["R"].ulp == 9);
+    CHECK(merged_pc.per_channel["G"].ulp == 4);
 }
 
 // ---------------------------------------------------------------- compareTyped
