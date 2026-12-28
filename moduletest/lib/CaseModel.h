@@ -138,6 +138,7 @@ struct TestCase {
     Mode        mode = Mode::Unit;
     std::string suite;
     std::string id;
+    std::string tableId;         // the id written in the YAML when this is a table row
     std::string description;
 
     // CTL module + function under test.

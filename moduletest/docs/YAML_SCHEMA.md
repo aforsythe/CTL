@@ -54,11 +54,12 @@ Each element of `tests:` is a mapping with these keys:
 | `mode`           | no       | enum                  | `unit` (default), `sweep`, `image`, `ctl_native`. |
 | `function`       | yes      | string                | `module::name` or bare `name`. The first of `modules:` is used if bare. |
 | `returns_name`   | no       | string (default `return`) | Name used to address the return value in oracles and tolerance paths. |
-| `inputs`         | *        | map<string, Value>    | CTL parameter name to Value. Required in `unit` mode; **forbidden** in `sweep` / `image` / `ctl_native`. |
+| `inputs`         | *        | map<string, Value>    | CTL parameter name to Value. Required in `unit` mode unless `table` is used; **forbidden** in `sweep` / `image` / `ctl_native`. |
+| `table`          | no       | map                   | `unit` mode only. Many sets of inputs and expected values in one test. See "Table block". |
 | `sweep`          | *        | map                   | Required iff `mode: sweep`. See "Sweep block". |
 | `image`          | *        | map                   | Required iff `mode: image`. See "Image block". |
 | `tolerance`      | no       | map                   | Merged over `defaults.tolerance`. See "Tolerance block". |
-| `oracle`         | **        | map                   | Required iff `mode != ctl_native`. Must contain exactly one of `inline`, `csv`, `exr`, `snapshot`. |
+| `oracle`         | **        | map                   | Required unless `mode: ctl_native` or `table` is used. Must contain exactly one of `inline`, `csv`, `exr`, `snapshot`. |
 | `ignore_outputs` | no       | sequence of string    | CTL output-arg names deliberately not checked. |
 | `tags`           | no       | sequence of string    | Free-form labels; surface in reporters. |
 | `known_failure`  | no       | bool (default false)  | If true, a failing outcome becomes pass. A passing outcome becomes `UnexpectedPass` (a loud failure) so silent regressions are caught. |
@@ -94,6 +95,36 @@ v1.1 notes:
   unreadable on diff. (Threshold is currently a soft ~64 elements.)
 - Tolerance keys (`abs`, `rel`, `ulp`) on non-FP leaves (bool / int /
   string) are load-time errors.
+
+## Table block
+
+Use a `table` to run one function with several sets of values:
+
+```yaml
+- id: clamp
+  function: mymodule::clamp_f
+  table:
+    inputs:  [x, lo, hi]
+    outputs: [return]
+    rows:
+      - [-2.5, 0.0, 1.0,   0.0]
+      - [0.42, 0.0, 1.0,   0.42]
+      - [2.5,  0.0, 1.0,   1.0]
+```
+
+- `inputs` lists CTL parameter names. `outputs` lists output-arg names, plus
+  `return` (or your `returns_name`) for the return value.
+- Each row holds the input values, then the expected output values, in that
+  order. A value can be anything from "Values & types", including a struct or
+  an array.
+- Each row runs as its own test. The rows above are named `clamp[0]`,
+  `clamp[1]` and `clamp[2]`, and each result shows the row's inputs.
+- `tolerance`, `tags`, `ignore_outputs` and `known_failure` apply to every
+  row. With `known_failure: true`, a row that passes is an `UnexpectedPass`.
+- A `table` takes the place of `inputs` and `oracle`, and works only without
+  a `mode` (or with `mode: unit`).
+- The modules are loaded again for each row. For hundreds of rows, use a CSV
+  (`mode: sweep`), which loads them once.
 
 ## Tolerance block
 

@@ -2394,6 +2394,102 @@ void testYamlLoaderUnknownKeys()
     for (const auto& c : bad) CHECK_CONTAINS(loadErrorText(c.second), c.first);
 }
 
+void testYamlLoaderTable()
+{
+    Section s("YamlLoader table");
+
+    const std::string head = "version: 1\nmodules: [m]\ntests:\n";
+    const std::string test = "  - id: t\n    function: m::f\n";
+
+    // Each row becomes its own test. Everything else on the entry is shared.
+    Suite suite = loadSuite(writeTempFile(head + test +
+        "    description: Shared text.\n"
+        "    tolerance: { abs: 0.5 }\n"
+        "    tags: [quick]\n"
+        "    table:\n"
+        "      inputs:  [x, p]\n"
+        "      outputs: [return, out]\n"
+        "      rows:\n"
+        "        - [-2.5, { a: 1.0 }, 0.0, [1.0, 2.0]]\n"
+        "        - [3,    { a: 2.0 }, 1.0, [3.0, 4.0]]\n", "table.yaml"));
+    CHECK_EQ(suite.tests.size(), size_t(2));
+    if (suite.tests.size() == 2) {
+        const TestCase& a = suite.tests[0];
+        const TestCase& b = suite.tests[1];
+        CHECK_EQ(a.id, std::string("t[0]"));
+        CHECK_EQ(b.id, std::string("t[1]"));
+        CHECK_EQ(b.tableId, std::string("t"));
+        CHECK(a.mode == TestCase::Mode::Unit);
+        CHECK(a.namedInputs.at("x").f == -2.5);
+        CHECK(b.namedInputs.at("p").map.at("a").f == 2.0);
+        CHECK(a.oracle.inlineExpected.at("return").f == 0.0);
+        CHECK(b.oracle.inlineExpected.at("out").seq.at(1).f == 4.0);
+        CHECK_EQ(a.oracle.inlineExpected.size(), size_t(2));
+        CHECK(b.tolerance.abs == 0.5);
+        CHECK_EQ(b.tags.size(), size_t(1));
+        // The row's inputs are part of the text shown next to its result.
+        CHECK_EQ(b.description, std::string("x: 3, p: {a: 2} -- Shared text."));
+    }
+
+    // Mistakes, each with the text the error has to contain.
+    const std::string in  = "      inputs: [x]\n";
+    const std::string out = "      outputs: [return]\n";
+    const std::string row = "      rows: [[1.0, 2.0]]\n";
+    const std::string tbl = "    table:\n";
+    const std::vector<std::pair<std::string, std::string>> bad = {
+        { "row 1 has 1 value, expected 2 (x, return)",
+                                 test + tbl + in + out + "      rows: [[1.0, 2.0], [1.0]]\n" },
+        { "row 0 has 3 values",  test + tbl + in + out + "      rows: [[1.0, 2.0, 3.0]]\n" },
+        { "row 0 must be a list", test + tbl + in + out + "      rows: [5.0]\n" },
+        { "at least one row",    test + tbl + in + out + "      rows: []\n" },
+        { "'rows'",              test + tbl + in + out },
+        { "'outputs'",           test + tbl + in + row },
+        { "unknown key 'row'",   test + tbl + in + out + "      row: [[1.0, 2.0]]\n" },
+        { "'x' is listed twice", test + tbl + "      inputs: [x, x]\n" + out + "      rows: [[1.0, 1.0, 2.0]]\n" },
+        { "takes the place of",  test + "    inputs: { x: 1.0 }\n" + tbl + in + out + row },
+        { "takes the place of",  test + "    oracle: { inline: { return: 1.0 } }\n" + tbl + in + out + row },
+        { "can not be used with 'mode: ctl_native'", test + "    mode: ctl_native\n" + tbl + in + out + row },
+        { "duplicate test id 't[0]'", test + tbl + in + out + row +
+            "  - id: t[0]\n    function: m::f\n    oracle: { inline: { return: 1.0 } }\n" },
+    };
+    for (const auto& c : bad) CHECK_CONTAINS(loadErrorText(head + c.second), c.first);
+}
+
+void testCliTable()
+{
+    Section s("CLI table");
+
+    TempDir td;
+    const std::string yaml = td / "table.yaml";
+    writeCliSuite(yaml, std::filesystem::current_path().string(), {"other"});
+    {
+        std::ofstream f(yaml, std::ios::app);
+        f << "  - id: add\n"
+          << "    function: st_scalar::add_i\n"
+          << "    table:\n"
+          << "      inputs:  [a, b]\n"
+          << "      outputs: [return]\n"
+          << "      rows:\n"
+          << "        - [1, 2, 3]\n"
+          << "        - [2, 2, 5]\n"
+          << "        - [3, 4, 7]\n";
+    }
+    const std::string cli = std::string(CTLTEST_CLI_BINARY) + " --no-color ";
+
+    // One wrong row fails on its own and shows its inputs.
+    CmdResult all = runShell(cli + yaml);
+    CHECK_EQ(all.exitCode, 1);
+    CHECK_CONTAINS(all.output, "summary: 3/4 passed, 1 failed");
+    CHECK_CONTAINS(all.output, "[FAIL] add[1] -- a: 2, b: 2");
+    CHECK_CONTAINS(all.output, "expected 5, got 4");
+
+    // The name written in the YAML selects every row; a row's own name selects one.
+    CHECK_CONTAINS(runShell(cli + "--filter add " + yaml).output, "summary: 2/3 passed");
+    CmdResult one = runShell(cli + "--filter \"add[2]\" " + yaml);
+    CHECK_EQ(one.exitCode, 0);
+    CHECK_CONTAINS(one.output, "summary: 1/1 passed");
+}
+
 void testYamlLoaderDuplicateIds()
 {
     Section s("YamlLoader duplicate ids");
@@ -2474,6 +2570,8 @@ int main(int argc, char* argv[])
     if (want("YamlLoaderImageUlpPrecision"))        TEST(testYamlLoaderImageUlpPrecision);
     if (want("YamlLoaderUnknownKeys"))              TEST(testYamlLoaderUnknownKeys);
     if (want("YamlLoaderDuplicateIds"))             TEST(testYamlLoaderDuplicateIds);
+    if (want("YamlLoaderTable"))                    TEST(testYamlLoaderTable);
+    if (want("CliTable"))                           TEST(testCliTable);
 
     if (g_failures == 0) {
         std::cout << "all unit tests passed" << std::endl;

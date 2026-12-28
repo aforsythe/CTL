@@ -58,12 +58,16 @@ Other cases do not run and do not count toward the totals or the exit
 code. Every suite is still loaded, so a load error is still reported. If
 no `id:` matches, `ctltest` says so and exits with `2`.
 
+For a test with a `table`, `clamp` runs every row and `'clamp[2]'` runs
+only the third one.
+
 Examples:
 
 ```
 ctltest --filter 'pure_*' tests/          # everything starting with "pure_"
 ctltest --filter '*_oob'  tests/          # out-of-band cases only
 ctltest --filter 'hue_*'  tests/aces.yaml # single-suite scope
+ctltest --filter 'clamp[2]' tests/        # one row of the "clamp" table
 ```
 
 ### `--no-color`

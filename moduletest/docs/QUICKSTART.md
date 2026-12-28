@@ -116,6 +116,8 @@ observed error, and which tolerance was in effect and where it came from.
 
 ## 6. Where to go next
 
+- **Several sets of values for one function**: list them in a `table`. See
+  "Table block" in [`YAML_SCHEMA.md`](./YAML_SCHEMA.md).
 - **More inputs than you want to hand-author**: move to a CSV sweep. See
   `examples/csv_sweep.yaml` and the `sweep:` section of
   [`YAML_SCHEMA.md`](./YAML_SCHEMA.md).

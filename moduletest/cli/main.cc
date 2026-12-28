@@ -246,7 +246,8 @@ int main(int argc, char** argv) {
             auto& tests = suite.tests;
             tests.erase(std::remove_if(tests.begin(), tests.end(),
                                        [&](const ctltest::TestCase& tc) {
-                                           return !matchesGlob(tc.id, opts.filter);
+                                           return !matchesGlob(tc.id, opts.filter)
+                                               && !matchesGlob(tc.tableId, opts.filter);
                                        }),
                         tests.end());
             if (tests.empty()) continue;

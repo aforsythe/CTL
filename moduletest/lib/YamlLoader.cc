@@ -251,6 +251,73 @@ SweepSpec parseSweep(const std::string& yamlPath, const YAML::Node& n) {
     return s;
 }
 
+std::vector<std::string> parseColumnNames(const std::string& path, const YAML::Node& n) {
+    if (!n.IsSequence()) fail(path, n, "table.inputs and table.outputs must be lists of names");
+    std::vector<std::string> names;
+    for (const auto& c : n) {
+        const std::string name = c.as<std::string>();
+        if (std::find(names.begin(), names.end(), name) != names.end()) {
+            fail(path, c, "table column '" + name + "' is listed twice");
+        }
+        names.push_back(name);
+    }
+    return names;
+}
+
+// Turn each row of a `table` into its own test, named "<id>[<row>]". The rest
+// of the framework then treats it like any test with `inputs` and
+// `oracle.inline`.
+void appendTableRows(const std::string& path, const YAML::Node& table,
+                     const TestCase& shared, std::set<std::string>& seenIds,
+                     std::vector<TestCase>& tests) {
+    if (!table.IsMap()) fail(path, table, "table must be a map with keys {inputs, outputs, rows}");
+    rejectUnknownKeys(path, table, "table", {"inputs", "outputs", "rows"});
+    const std::vector<std::string> inputs  = parseColumnNames(path, require(table, "inputs", path));
+    const std::vector<std::string> outputs = parseColumnNames(path, require(table, "outputs", path));
+    const YAML::Node rows = require(table, "rows", path);
+    if (!rows.IsSequence() || rows.size() == 0) {
+        fail(path, rows, "table.rows must be a list with at least one row");
+    }
+
+    std::string columns;
+    for (const auto& name : inputs)  columns += (columns.empty() ? "" : ", ") + name;
+    for (const auto& name : outputs) columns += (columns.empty() ? "" : ", ") + name;
+    const size_t width = inputs.size() + outputs.size();
+
+    for (size_t r = 0; r < rows.size(); ++r) {
+        const YAML::Node row = rows[r];
+        const std::string label = "table row " + std::to_string(r);
+        if (!row.IsSequence()) fail(path, row, label + " must be a list of values");
+        if (row.size() != width) {
+            fail(path, row, label + " has " + std::to_string(row.size())
+                            + (row.size() == 1 ? " value" : " values") + ", expected "
+                            + std::to_string(width) + " (" + columns + ")");
+        }
+
+        TestCase tc = shared;
+        tc.tableId = shared.id;
+        tc.id = shared.id + "[" + std::to_string(r) + "]";
+        if (!seenIds.insert(tc.id).second) {
+            fail(path, row, "duplicate test id '" + tc.id + "'");
+        }
+
+        // Show the row's inputs next to its result, so nobody has to count rows.
+        std::string text;
+        for (size_t c = 0; c < width; ++c) {
+            Value v = parseValue(path, row[c]);
+            if (c < inputs.size()) {
+                text += (c ? ", " : "") + inputs[c] + ": " + v.describe();
+                tc.namedInputs.emplace(inputs[c], std::move(v));
+            } else {
+                tc.oracle.inlineExpected.emplace(outputs[c - inputs.size()], std::move(v));
+            }
+        }
+        if (!shared.description.empty()) text += " -- " + shared.description;
+        tc.description = text;
+        tests.push_back(std::move(tc));
+    }
+}
+
 } // namespace
 
 Suite loadSuite(const std::string& yamlPath) {
@@ -314,8 +381,8 @@ Suite loadSuite(const std::string& yamlPath) {
         if (!tn.IsMap()) fail(yamlPath, tn, "each test must be a map");
         rejectUnknownKeys(yamlPath, tn, "test",
                           {"id", "description", "mode", "function", "returns_name", "inputs",
-                           "sweep", "image", "tolerance", "oracle", "ignore_outputs", "tags",
-                           "known_failure"});
+                           "table", "sweep", "image", "tolerance", "oracle", "ignore_outputs",
+                           "tags", "known_failure"});
         TestCase tc;
         tc.suite = suite.name;
         tc.mode  = TestCase::Mode::Unit;
@@ -342,6 +409,16 @@ Suite loadSuite(const std::string& yamlPath) {
         }
         if (tn["image"] && tc.mode != TestCase::Mode::Image) {
             fail(yamlPath, tn["image"], "an 'image' block needs 'mode: image'");
+        }
+
+        const YAML::Node table = tn["table"];
+        if (table && tc.mode != TestCase::Mode::Unit) {
+            fail(yamlPath, table, "a 'table' can not be used with 'mode: "
+                                  + tn["mode"].as<std::string>() + "'");
+        }
+        if (table && (tn["inputs"] || tn["oracle"])) {
+            fail(yamlPath, table, "a 'table' takes the place of 'inputs' and 'oracle'; "
+                                  "remove them from this test");
         }
 
         const std::string fn = require(tn, "function", yamlPath).as<std::string>();
@@ -384,7 +461,7 @@ Suite loadSuite(const std::string& yamlPath) {
             tc.tolerance = Tolerance::merge(tc.tolerance, parseTolerance(yamlPath, tn["tolerance"]));
         }
 
-        if (tc.mode != TestCase::Mode::CtlNative) {
+        if (tc.mode != TestCase::Mode::CtlNative && !table) {
             tc.oracle = parseOracle(yamlPath, require(tn, "oracle", yamlPath));
         }
 
@@ -412,7 +489,8 @@ Suite loadSuite(const std::string& yamlPath) {
         }
         if (tn["known_failure"]) tc.knownFailure = tn["known_failure"].as<bool>();
 
-        suite.tests.push_back(std::move(tc));
+        if (table) appendTableRows(yamlPath, table, tc, seenIds, suite.tests);
+        else       suite.tests.push_back(std::move(tc));
     }
 
     return suite;

@@ -5,6 +5,7 @@
 # picks it up and registers it with ctest automatically.
 
 tests/selftest/scalar_roundtrip.yaml
+tests/selftest/table.yaml
 tests/selftest/sweep_csv.yaml
 tests/selftest/image_conformance.yaml
 tests/selftest/snapshot.yaml
