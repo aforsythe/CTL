@@ -32,13 +32,27 @@ std::unique_ptr<Oracle> makeOracle(const TestCase& tc) {
       case OracleSpec::Kind::Csv:
           return std::unique_ptr<Oracle>(new CsvOracle());
       case OracleSpec::Kind::Exr:
-          // Image mode bypasses the single-output Oracle interface -- it has
-          // its own pipeline via runImage(). Caller should never hit this.
-          return std::unique_ptr<Oracle>();
+          // Images are compared in runImage(). loadSuite reports this mistake
+          // first, so only a suite built in C++ gets here.
+          throw RunError("an 'exr' oracle needs 'mode: image'");
       case OracleSpec::Kind::Snapshot:
           return std::unique_ptr<Oracle>(new SnapshotOracle());
     }
     return std::unique_ptr<Oracle>(new InlineOracle());
+}
+
+// A misspelled name would otherwise be ignored when the input it was meant for
+// has a default value.
+void requireInput(const InterpRunner::FunctionSignature& sig,
+                  const std::string& functionName,
+                  const std::string& name)
+{
+    const auto& known = sig.inputNames;
+    if (std::find(known.begin(), known.end(), name) != known.end()) return;
+    std::string msg = "'" + functionName + "' has no input named '" + name + "'; ";
+    msg += known.empty() ? "it takes no inputs" : "its inputs are: ";
+    for (size_t i = 0; i < known.size(); ++i) msg += (i ? ", " : "") + known[i];
+    throw RunError(msg);
 }
 
 // Reject output shapes the varying-lane path can't represent yet. Image and
@@ -280,6 +294,8 @@ OracleVerdict runImage(const TestCase& tc, InterpRunner& interp) {
         return v;
     }
     if (!rejectVaryingStructOutputs(sig, v, "image")) return v;
+    for (const auto& kv : tc.image.inputChannelMap)
+        requireInput(sig, tc.functionName, kv.first);
 
     if (tc.oracle.kind != OracleSpec::Kind::Exr) {
         Diagnostic d;
@@ -533,6 +549,10 @@ CaseResult runOne(const TestCase& tc) {
         } else if (tc.mode == TestCase::Mode::CtlNative) {
             r.verdict = runCtlNative(tc, interp);
         } else {
+            const InterpRunner::FunctionSignature sig = interp.signature(tc.functionName);
+            for (const auto& kv : tc.namedInputs)
+                requireInput(sig, tc.functionName, kv.first);
+
             auto outputs = interp.run(tc.functionName, tc.namedInputs, tc.returnsName);
 
             // Validate per_field tolerance keys against the shape of the

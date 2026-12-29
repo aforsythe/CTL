@@ -41,6 +41,14 @@ meant:
 
 - An unknown key, a `sweep` or `image` block without the matching `mode`, and two
   tests with the same `id`.
+- An input that the function does not have, under `inputs` or `input_channels`. It
+  was ignored if the real input has a default value.
+- A value that an input can not hold. `3.7` was cut down to 3 for an `int`, and
+  text, such as a misspelled `true`, was passed in as 0.
+- An expected answer of `3.7` when an `int` function returns 3. This used to pass.
+- A CSV file with several rows in a test without `mode: sweep`. Only the first row
+  was checked.
+- `exr` without `mode: image`. This could crash.
 - A `--filter` that matches no test.
 - A `per_field` name that matches no output, in a CSV test.
 - `ulp` without `ulp_precision` in an image test, when the `ulp` is only under

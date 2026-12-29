@@ -17,9 +17,17 @@ passing without checking what you thought they did. Fix the line in the message:
 | `unknown key '...'` | A word is misspelled, or is in the wrong place. The message lists the words you can use. If you kept a block at the top of the file only to reuse it with `*`, move it to the first test that uses it. |
 | `duplicate test id '...'` | Two tests have the same `id`. Rename one. |
 | `a 'sweep' block needs 'mode: sweep'` | Add the `mode`, or delete the block. The same goes for `image`. |
+| `... has no input named '...'` | The name of an input is misspelled. The message lists the inputs that the function has. |
+| `expected a whole number ...` | An `int` or `unsigned int` can not hold this value, because it has a fraction or is too large or too small. It used to be changed to fit. |
+| `expected a number, true or false` | There is text where a number should be, such as `0,5` or a misspelled `true`. An empty cell in a CSV file counts as text too. It used to be passed in as 0. |
+| `an 'exr' oracle needs 'mode: image'` | Add the `mode`, and an `image` block. |
+| `expected one data row (use 'mode: sweep' ...)` | Only the first row of this CSV file was being checked. Add `mode: sweep`, or delete the other rows. |
 | `image mode with ulp: tolerance requires image.ulp_precision` | Add `ulp_precision: float` under `image`. This is now also checked when `ulp` is only under `per_channel` or `per_field`. |
 | `per_field key does not resolve` | With CSV files, a name under `per_field` does not match any output. |
 | `no test id matches '...'` | The name after `--filter` is misspelled. This used to report success. |
+
+**An expected answer with a fraction no longer matches a whole number.** A test
+that expected `3.7` used to pass when an `int` function returned 3.
 
 **`--filter` now runs only the tests that match.** It used to run them all and
 hide the others, so a hidden test that failed still made the run fail.

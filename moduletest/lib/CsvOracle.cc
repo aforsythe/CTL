@@ -43,6 +43,18 @@ OracleVerdict CsvOracle::check(const TestCase& tc,
         return v;
     }
 
+    // This test runs the function once, so later rows would never be checked.
+    if (table.rows.size() > 1) {
+        Diagnostic d;
+        d.path = "<oracle.csv>";
+        d.expectedText = "one data row (use 'mode: sweep' to check several)";
+        d.gotText = std::to_string(table.rows.size()) + " rows";
+        d.toleranceSource = "test.oracle.csv";
+        v.failures.push_back(std::move(d));
+        v.passed = false;
+        return v;
+    }
+
     const std::vector<std::map<std::string, Value>> rows = tableAsRows(table);
     const auto& expected = rows.front();
 

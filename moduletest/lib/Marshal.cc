@@ -4,6 +4,8 @@
 #include <CtlTypeStorage.h>
 #include <half.h>
 
+#include <climits>
+#include <cmath>
 #include <sstream>
 
 namespace ctltest {
@@ -30,6 +32,37 @@ void setScalar(Ctl::TypeStorage& ts, const Ctl::DataTypePtr& dt,
 void setAggregate(Ctl::TypeStorage& ts, const Ctl::DataTypePtr& dt,
                   const Value& v, const std::string& path, size_t lane);
 
+std::string at(const std::string& path) {
+    return path.empty() ? std::string() : " at '" + path + "'";
+}
+
+// The number in `v`. Text is an error: passing it in as 0 would run the test
+// with a value its author did not write.
+double number(const Value& v, const std::string& path)
+{
+    switch (v.kind) {
+      case Value::Kind::Bool:  return v.b ? 1.0 : 0.0;
+      case Value::Kind::Int:   return static_cast<double>(v.i);
+      case Value::Kind::UInt:  return static_cast<double>(v.u);
+      case Value::Kind::Float:
+      case Value::Kind::Half:  return v.f;
+      default:
+          throw MarshalError("expected a number, true or false" + at(path) +
+                             ", got " + v.describe());
+    }
+}
+
+// The same for CTL's integer types, which can not hold a fraction or a value
+// outside lo..hi.
+int64_t wholeNumber(const Value& v, int64_t lo, int64_t hi, const std::string& path)
+{
+    const double d = number(v, path);
+    if (d >= static_cast<double>(lo) && d <= static_cast<double>(hi) && d == std::floor(d))
+        return static_cast<int64_t>(d);
+    throw MarshalError("expected a whole number from " + std::to_string(lo) + " to " +
+                       std::to_string(hi) + at(path) + ", got " + v.describe());
+}
+
 void setScalar(Ctl::TypeStorage& ts, const Ctl::DataTypePtr& dt,
                const Value& v, const std::string& path, size_t lane)
 {
@@ -37,43 +70,27 @@ void setScalar(Ctl::TypeStorage& ts, const Ctl::DataTypePtr& dt,
       case Ctl::BoolTypeEnum: {
           // NB: BoolType reports IntTypeEnum in this codebase. We detect bool
           // via RTTI in setAggregate before dispatching here.
-          bool b = (v.kind == Value::Kind::Bool) ? v.b
-                 : (v.kind == Value::Kind::Int ? v.i != 0
-                 : (v.kind == Value::Kind::UInt ? v.u != 0 : v.f != 0.0));
+          bool b = number(v, path) != 0.0;
           ts.set(&b, 0, lane, 1, path);
           return;
       }
       case Ctl::IntTypeEnum: {
-          int iv = (v.kind == Value::Kind::Bool) ? (v.b ? 1 : 0)
-                 : (v.kind == Value::Kind::Int) ? static_cast<int>(v.i)
-                 : (v.kind == Value::Kind::UInt) ? static_cast<int>(v.u)
-                 : static_cast<int>(v.f);
+          int iv = static_cast<int>(wholeNumber(v, INT_MIN, INT_MAX, path));
           ts.set(&iv, 0, lane, 1, path);
           return;
       }
       case Ctl::UIntTypeEnum: {
-          unsigned int uv = (v.kind == Value::Kind::Int) ? static_cast<unsigned int>(v.i)
-                          : (v.kind == Value::Kind::UInt) ? static_cast<unsigned int>(v.u)
-                          : (v.kind == Value::Kind::Bool) ? (v.b ? 1u : 0u)
-                          : static_cast<unsigned int>(v.f);
+          unsigned int uv = static_cast<unsigned int>(wholeNumber(v, 0, UINT_MAX, path));
           ts.set(&uv, 0, lane, 1, path);
           return;
       }
       case Ctl::HalfTypeEnum: {
-          half h = static_cast<float>(v.kind == Value::Kind::Float ? v.f
-                                     : v.kind == Value::Kind::Int ? (double)v.i
-                                     : v.kind == Value::Kind::UInt ? (double)v.u
-                                     : v.kind == Value::Kind::Bool ? (v.b ? 1.0 : 0.0)
-                                     : 0.0);
+          half h = static_cast<float>(number(v, path));
           ts.set(&h, 0, lane, 1, path);
           return;
       }
       case Ctl::FloatTypeEnum: {
-          float fv = static_cast<float>(v.kind == Value::Kind::Float ? v.f
-                                       : v.kind == Value::Kind::Int ? (double)v.i
-                                       : v.kind == Value::Kind::UInt ? (double)v.u
-                                       : v.kind == Value::Kind::Bool ? (v.b ? 1.0 : 0.0)
-                                       : 0.0);
+          float fv = static_cast<float>(number(v, path));
           ts.set(&fv, 0, lane, 1, path);
           return;
       }
@@ -96,9 +113,7 @@ void setAggregate(Ctl::TypeStorage& ts, const Ctl::DataTypePtr& dt,
     // it via RTTI so we set with the right overload.
     if (Ctl::BoolTypePtr bp = dt.cast<Ctl::BoolType>()) {
         (void)bp;
-        bool b = (v.kind == Value::Kind::Bool) ? v.b
-               : (v.kind == Value::Kind::Int ? v.i != 0
-               : (v.kind == Value::Kind::UInt ? v.u != 0 : v.f != 0.0));
+        bool b = number(v, path) != 0.0;
         ts.set(&b, 0, lane, 1, path);
         return;
     }

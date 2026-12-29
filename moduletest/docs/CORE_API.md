@@ -166,18 +166,20 @@ Validation performed at load time:
 - No unknown keys, and no two tests with the same `id`.
 - The keys each test needs are there: `id`, `function`, and `sweep`, `image` or
   `oracle` where the mode needs them.
-- `oracle` has exactly one of `inline`, `csv`, `exr`, `snapshot`.
+- `oracle` has exactly one of `inline`, `csv`, `exr`, `snapshot`, and `exr` has
+  `mode: image`.
 - Every row of a `table` has the right number of values, and the test has no
   `inputs`, `oracle` or other mode.
 - `ulp_precision` presence if image tolerance uses `ulp:`.
 - No keys that belong to another mode (`inputs:` is not allowed in `sweep` /
   `image` / `ctl_native`; `oracle:` is not allowed in `ctl_native`).
 
-`loadSuite` does not check that the kind of `oracle` suits the mode. `csv` needs
-`mode: sweep`, and `exr` needs `mode: image`.
+The runner checks the rest: `mode: sweep` needs a `csv`, `mode: image` needs an
+`exr`, and a `csv` without `mode: sweep` may have only one row.
 
 Some mistakes can only be found when the test runs, because they depend on the
-CTL function: a missing or extra output, a struct with a member left out, or a
+CTL function: an input it does not have, a value that an input can not hold, a
+missing or extra output, a struct with a member left out, or a
 `per_field` name that matches no output. `Oracle.h::validateTolerancePaths` does
 the last one.
 

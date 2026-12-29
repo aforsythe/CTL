@@ -1704,6 +1704,29 @@ void testCsvOracleAlignment()
         CHECK(!v.failures.empty());
     }
 
+    // More than one row: the extra rows would never be checked, so say so.
+    {
+        const std::string longCsv = td / "two_rows.csv";
+        std::ofstream f(longCsv);
+        f << "x,return\n0.5,1.0\n0.5,999.0\n";
+        f.close();
+
+        TestCase tc;
+        tc.tolerance.abs = 1e-6;
+        tc.oracle.kind = OracleSpec::Kind::Csv;
+        tc.oracle.csvPath = longCsv;
+        std::map<std::string, Value> outputs;
+        outputs["x"]      = Value::makeFloat(0.5);
+        outputs["return"] = Value::makeFloat(1.0);   // matches the first row
+        OracleVerdict v = oracle.check(tc, outputs);
+        CHECK(!v.passed);
+        CHECK_EQ(v.failures.size(), size_t(1));
+        if (!v.failures.empty()) {
+            CHECK_CONTAINS(v.failures[0].gotText, "2 rows");
+            CHECK_CONTAINS(v.failures[0].expectedText, "mode: sweep");
+        }
+    }
+
     // Missing CSV file to load failure diagnostic.
     {
         TestCase tc;
@@ -2073,6 +2096,214 @@ void testRunSuiteCsvPerField()
     if (!typo.failures.empty()) CHECK_CONTAINS(typo.failures[0].gotText, "does not resolve");
 }
 
+// ---------------------------------------------------------------- mistakes that must be reported
+
+// Load `body` as a suite and return the error text, or "" if it loads.
+std::string loadErrorText(const std::string& body)
+{
+    const std::string p = writeTempFile(body, "load_error.yaml");
+    try { loadSuite(p); }
+    catch (const LoadError& e) { return e.what(); }
+    return "";
+}
+
+namespace {
+
+// Run one test and return its result.
+CaseResult runOneCase(const TestCase& tc)
+{
+    struct LastResult : Reporter {
+        void onSuiteBegin(const std::string&, size_t) override {}
+        void onCaseResult(const CaseResult& r) override { result = r; }
+        void onSuiteEnd(size_t, size_t, size_t, size_t, size_t) override {}
+        CaseResult result;
+    };
+    Suite suite;
+    suite.tests.push_back(tc);
+    LastResult rep;
+    runSuite(suite, rep);
+    rep.result.testcase = nullptr;   // it pointed into `suite`
+    return rep.result;
+}
+
+} // namespace
+
+// A misspelled name used to be ignored when the real input had a default value.
+void testUnknownInputNames()
+{
+    Section s("input names the CTL function does not have");
+
+    TestCase tc = makeScalarCase("typo", 1.5, 3.0);
+    tc.functionName = "st_scalar::with_default";   // (float x, float k = 2.0)
+    CHECK(runOneCase(tc).outcome == CaseResult::Outcome::Pass);
+
+    tc.namedInputs["kk"] = Value::makeFloat(100.0);
+    CaseResult r = runOneCase(tc);
+    CHECK(r.outcome == CaseResult::Outcome::Error);
+    CHECK_CONTAINS(r.errorMessage, "no input named 'kk'");
+    CHECK_CONTAINS(r.errorMessage, "x, k");        // the names it does have
+
+    // A known problem does not hide the mistake.
+    tc.knownFailure = true;
+    CHECK(runOneCase(tc).outcome == CaseResult::Outcome::Error);
+}
+
+// The same mistake in an image test, under input_channels.
+void testUnknownInputChannelNames()
+{
+    Section s("input_channels names the CTL function does not have");
+
+    TempDir td;
+    {
+        std::ofstream f(td / "gain.ctl");
+        f << "namespace gain\n{\n"
+             "void apply(float R, output float R_out, float k = 1.0) { R_out = R * k; }\n"
+             "}\n";
+    }
+    Image img;
+    img.width = 2;
+    img.height = 1;
+    img.channels["R"] = {0.25f, 0.5f};
+    img.channels["G"] = {0.75f, 1.0f};
+    writeImage(td / "in.exr", img);
+    Image ref = img;
+    ref.channels.erase("G");
+    writeImage(td / "ref.exr", ref);
+
+    TestCase tc;
+    tc.id = "image";
+    tc.mode = TestCase::Mode::Image;
+    tc.modulePaths = {td.path()};
+    tc.extraModules = {"gain"};
+    tc.functionName = "gain::apply";
+    tc.image.inputExrPath = td / "in.exr";
+    tc.image.outputChannelMap = {{"R", "R_out"}};
+    tc.oracle.kind = OracleSpec::Kind::Exr;
+    tc.oracle.exrRefPath = td / "ref.exr";
+
+    // Without input_channels, a channel the function does not use is fine.
+    CHECK(runOneCase(tc).outcome == CaseResult::Outcome::Pass);
+
+    tc.image.inputChannelMap = {{"R", "R"}};
+    CHECK(runOneCase(tc).outcome == CaseResult::Outcome::Pass);
+
+    tc.image.inputChannelMap["kk"] = "G";
+    CaseResult r = runOneCase(tc);
+    CHECK(r.outcome == CaseResult::Outcome::Error);
+    CHECK_CONTAINS(r.errorMessage, "no input named 'kk'");
+}
+
+// 3.7 used to be cut down to 3 before it was compared, or passed in.
+void testWholeNumbersAreExact()
+{
+    Section s("whole numbers are not rounded down");
+
+    auto differences = [](const Value& expected, const Value& got) {
+        Tolerance tol;
+        tol.abs = 1.0;   // limits do not apply to whole numbers
+        std::vector<Diagnostic> out;
+        compareTyped("return", expected, got, tol, "test.tolerance", out);
+        return out.size();
+    };
+    CHECK_EQ(differences(Value::makeFloat(3.7),  Value::makeInt(3)),  size_t(1));
+    CHECK_EQ(differences(Value::makeFloat(3.7),  Value::makeUInt(3)), size_t(1));
+    CHECK_EQ(differences(Value::makeFloat(-0.5), Value::makeInt(0)),  size_t(1));
+    CHECK_EQ(differences(Value::makeFloat(3.0),  Value::makeInt(3)),  size_t(0));
+    CHECK_EQ(differences(Value::makeFloat(3.0),  Value::makeUInt(3)), size_t(0));
+    CHECK_EQ(differences(Value::makeInt(4),      Value::makeInt(3)),  size_t(1));
+
+    TempDir td;
+    {
+        std::ofstream f(td / "whole.ctl");
+        f << "namespace whole\n{\n"
+             "int same_int(int n) { return n; }\n"
+             "unsigned int same_uint(unsigned int n) { return n; }\n"
+             "}\n";
+    }
+    TestCase tc = makeScalarCase("whole", 0.0, 0.0);
+    tc.modulePaths = {td.path()};
+    tc.extraModules = {"whole"};
+    tc.namedInputs.clear();
+    tc.oracle.inlineExpected["return"] = Value::makeInt(3);
+    for (const char* fn : {"whole::same_int", "whole::same_uint"}) {
+        tc.functionName = fn;
+        tc.namedInputs["n"] = Value::makeFloat(3.0);
+        CHECK(runOneCase(tc).outcome == CaseResult::Outcome::Pass);
+        tc.namedInputs["n"] = Value::makeFloat(3.7);
+        CaseResult r = runOneCase(tc);
+        CHECK(r.outcome == CaseResult::Outcome::Error);
+        CHECK_CONTAINS(r.errorMessage, "whole number");
+    }
+}
+
+// Text used to be passed in as 0, so a misspelled `true` became false.
+void testInputsThatAreNotNumbers()
+{
+    Section s("inputs that CTL can not hold");
+
+    TempDir td;
+    {
+        std::ofstream f(td / "same.ctl");
+        f << "namespace same\n{\n"
+             "bool  of_bool(bool v) { return v; }\n"
+             "int   of_int(int v) { return v; }\n"
+             "unsigned int of_uint(unsigned int v) { return v; }\n"
+             "half  of_half(half v) { return v; }\n"
+             "float of_float(float v) { return v; }\n"
+             "}\n";
+    }
+    TestCase tc = makeScalarCase("same", 0.0, 0.0);
+    tc.modulePaths = {td.path()};
+    tc.extraModules = {"same"};
+    tc.namedInputs.clear();
+    auto run = [&](const std::string& fn, const Value& v) {
+        tc.functionName = "same::" + fn;
+        tc.namedInputs["v"] = v;
+        tc.oracle.inlineExpected["return"] = v;
+        return runOneCase(tc);
+    };
+
+    for (const char* fn : {"of_bool", "of_int", "of_uint", "of_half", "of_float"}) {
+        CaseResult r = run(fn, Value::makeString("0,5"));
+        CHECK(r.outcome == CaseResult::Outcome::Error);
+        CHECK_CONTAINS(r.errorMessage, "input 'v'");
+        CHECK_CONTAINS(r.errorMessage, "expected a number");
+        CHECK_CONTAINS(r.errorMessage, "0,5");
+    }
+    CHECK(run("of_bool", Value::makeString("ture")).outcome == CaseResult::Outcome::Error);
+
+    // Too large, or negative for an unsigned int.
+    CHECK_CONTAINS(run("of_int",  Value::makeInt(3000000000LL)).errorMessage, "whole number");
+    CHECK_CONTAINS(run("of_uint", Value::makeInt(-1)).errorMessage, "whole number");
+
+    // Values that fit still arrive unchanged.
+    CHECK(run("of_bool",  Value::makeBool(true)).outcome        == CaseResult::Outcome::Pass);
+    CHECK(run("of_int",   Value::makeInt(-1)).outcome           == CaseResult::Outcome::Pass);
+    CHECK(run("of_uint",  Value::makeInt(3000000000LL)).outcome == CaseResult::Outcome::Pass);
+    CHECK(run("of_half",  Value::makeFloat(0.5)).outcome        == CaseResult::Outcome::Pass);
+    CHECK(run("of_float", Value::makeInt(2)).outcome            == CaseResult::Outcome::Pass);
+}
+
+// This used to call a member function through a null pointer.
+void testExrNeedsImageMode()
+{
+    Section s("oracle exr without mode: image");
+
+    const std::string err = loadErrorText(
+        "version: 1\nmodules: [st_scalar]\ntests:\n"
+        "  - id: a\n    function: st_scalar::identity_f\n    inputs: { x: 1.0 }\n"
+        "    oracle: { exr: ref.exr }\n");
+    CHECK_CONTAINS(err, "'mode: image'");
+    CHECK_CONTAINS(err, ":7:");   // line of the oracle
+
+    // A test built in C++ does not go through the loader.
+    TestCase tc = makeScalarCase("exr", 0.5, 0.5);
+    tc.oracle.kind = OracleSpec::Kind::Exr;
+    CaseResult r = runOneCase(tc);
+    CHECK(r.outcome == CaseResult::Outcome::Error);
+    CHECK_CONTAINS(r.errorMessage, "'mode: image'");
+}
+
 // ---------------------------------------------------------------- CLI subprocess
 
 namespace {
@@ -2239,15 +2470,6 @@ void testCliBadArgs()
 }
 
 // ---------------------------------------------------------------- YAML edge cases
-
-// Load `body` as a suite and return the error text, or "" if it loads.
-std::string loadErrorText(const std::string& body)
-{
-    const std::string p = writeTempFile(body, "load_error.yaml");
-    try { loadSuite(p); }
-    catch (const LoadError& e) { return e.what(); }
-    return "";
-}
 
 void testYamlLoaderTagsAndAnchors()
 {
@@ -2562,6 +2784,11 @@ int main(int argc, char* argv[])
     if (want("RunSuiteKnownFailureInversion"))      TEST(testRunSuiteKnownFailureInversion);
     if (want("RunSuiteEmpty"))                      TEST(testRunSuiteEmpty);
     if (want("RunSuiteCsvPerField"))                TEST(testRunSuiteCsvPerField);
+    if (want("UnknownInputNames"))                  TEST(testUnknownInputNames);
+    if (want("UnknownInputChannelNames"))           TEST(testUnknownInputChannelNames);
+    if (want("WholeNumbersAreExact"))               TEST(testWholeNumbersAreExact);
+    if (want("InputsThatAreNotNumbers"))            TEST(testInputsThatAreNotNumbers);
+    if (want("ExrNeedsImageMode"))                  TEST(testExrNeedsImageMode);
     if (want("CliFilter"))                          TEST(testCliFilter);
     if (want("CliReporterSelection"))               TEST(testCliReporterSelection);
     if (want("CliBadArgs"))                         TEST(testCliBadArgs);

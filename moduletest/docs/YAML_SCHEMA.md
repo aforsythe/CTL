@@ -80,8 +80,8 @@ tests:
 | `returns_name`   | no      | Another name for the return value, to use in place of `return`. |
 | `tags`           | no      | Labels for your own use. The results do not show them yet. |
 
-Check the spelling of each name under `inputs`. If the CTL input has a default
-value, a misspelled name is not reported, and the test uses the default.
+It is an error to name an input that the function does not have, or to give one a
+value it can not hold, such as `3.7` for an `int`.
 
 **`known_failure`** lets you keep a test for a problem you have not fixed yet.
 While the answer is wrong, the test counts as a pass. When the answer becomes
@@ -256,8 +256,8 @@ All the rows together count as one test.
 A column with the wrong name is an error. To get a warning and carry on, add
 `strict: false` under `sweep`.
 
-`csv` always goes with `mode: sweep`. Do not use it without, because then only
-the first row of the expected file is checked.
+`csv` goes with `mode: sweep`. Without it, the function runs only once, so the
+expected file may have only one row.
 
 **Use something else** if a function returns a struct. CSV files can not hold
 structs or arrays, so use a `table`.
@@ -442,7 +442,7 @@ Example to run: [`tests_in_ctl.yaml`](../examples/tests_in_ctl.yaml) and
 | CTL type                  | How to write it |
 |---------------------------|-----------------|
 | `float`, `half`           | `0.18` or `1.0e-6` |
-| `int`, `unsigned int`     | `42`. Always use a whole number. |
+| `int`, `unsigned int`     | `42`. Use a whole number. `3.7` is not rounded to fit. |
 | `bool`                    | `true` or `false` |
 | `string`                  | `"hello"` |
 | Array, `float[3]`         | `[1.0, 2.0, 3.0]` |

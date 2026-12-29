@@ -41,7 +41,7 @@ Each test ends in one of these ways:
 |--------|---------------|
 | `PASS` | The answer is right. Also shown for a test marked `known_failure` while the answer is still wrong. |
 | `FAIL` | The answer is wrong. |
-| `ERROR` | The function could not be run. For example, its name is misspelled or an input is missing. |
+| `ERROR` | The function could not be run. For example, its name is misspelled, or an input is missing, misspelled, or has a value it can not hold. |
 | `UNEXPECTED PASS` | A test marked `known_failure` now gives the right answer. Delete the `known_failure` line. |
 
 A mistake in the test file itself is shown as `load error`, with the line number.

@@ -7,7 +7,7 @@ namespace ctltest {
 
 // Expects one row at `tc.oracle.csvPath` for unit-mode tests. Columns map to
 // output argument names (including the return value, addressed via
-// tc.returnsName). Any additional rows in the CSV are ignored for unit mode.
+// tc.returnsName). More than one row is reported as a failure.
 //
 // Sweep-mode tests do NOT go through this single-row Oracle; the Runner reads
 // the CSV row-by-row and drives per-lane comparisons itself. See Runner::runOne.
