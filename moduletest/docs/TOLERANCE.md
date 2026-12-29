@@ -1,217 +1,32 @@
-# Tolerance semantics
+# How close is close enough
 
-ctltest lets an author attach tolerance rules to any floating-point
-leaf. This document explains how those rules compose, how half
-precision is handled, and where the surprising edges are.
-
-For the YAML key reference see
-[`YAML_SCHEMA.md`](./YAML_SCHEMA.md) "Tolerance block".
-
----
-
-## The three bounds
-
-A `Tolerance` carries up to three optional bounds:
-
-| Key   | Meaning                                         |
-|-------|-------------------------------------------------|
-| `abs` | `|got - expected| <= abs`                       |
-| `rel` | `|got - expected| / |expected| <= rel`          |
-| `ulp` | ULP distance between the two floats `<= ulp`    |
-
-Plus two forms of local override:
-
-- `per_field: { path: { ... } }` -- overrides for a leaf keyed by dotted
-  path (e.g. `return.L`, `out[2].b`).
-- `per_channel: { name: { ... } }` -- image-mode only, keyed by EXR
-  channel name (`R`, `G`, ...).
-
-## The "pass if any satisfies" rule
-
-A floating-point leaf passes if **any** of the declared bounds is
-satisfied. This is deliberately OR, not AND.
-
-Example:
+Computers round decimal numbers, so an answer is rarely exact. `tolerance` says
+how far off an answer may be and still pass.
 
 ```yaml
 tolerance:
   abs: 1.0e-6
-  rel: 1.0e-5
-  ulp: 4
 ```
 
-Any leaf that falls within any one of those bounds passes. You get the
-tightest useful bound for typical inputs (`abs` for values near zero,
-`rel` for large values, `ulp` for pathological libm drift on small
-values) without authoring three separate tests.
+If you are not sure what to use, start with `abs: 1.0e-6`. Allow more only if a
+test fails and you understand why.
 
-Edge: if no bound is declared at all on a non-zero diff, the leaf
-fails. Bit-identical values (including +/-0) short-circuit and pass
-regardless of any bounds.
+## The three limits
 
-## Merge order
+| Write | It means | Good for |
+|-------|----------|----------|
+| `abs: 1.0e-6` | Off by no more than 0.000001 | Most tests, where values are around 0 to 1 |
+| `rel: 1.0e-6` | Off by no more than one part in a million of the expected answer | Large numbers, such as 1000 nits |
+| `ulp: 4` | Off by no more than 4 float steps | Answers that should be almost exact |
 
-Tolerance is resolved per-leaf, walking the dotted path. At each level,
-a more specific tolerance overrides broader ones by **field replacement**
-(not field union):
+A float step (its full name is "unit in the last place") is the gap between one
+number and the next one that a float can store. The gap grows with the number.
+Just above 1.0 it is about 0.00000012.
 
-1. `suite.defaults.tolerance` (the base)
-2. `tests[i].tolerance` -- `Tolerance::merge(suite_default, test_tol)`
-3. `tests[i].tolerance.per_field[<current path>]` -- sharpens further
+## Any one limit is enough
 
-Each `merge(base, override)` replaces a field only if the override has
-it set. So:
-
-```yaml
-# Suite default:
-defaults:
-  tolerance:
-    abs: 1.0e-6
-    rel: 1.0e-6
-
-# Per-test override:
-tests:
-  - id: loose_integration
-    tolerance:
-      abs: 1.0e-3          # abs replaced
-      # rel not mentioned   # rel stays at 1.0e-6
-    ...
-```
-
-At `test.tolerance[loose_integration]` the effective bound is
-`abs: 1e-3, rel: 1e-6`. Both still apply under the OR rule.
-
-`per_field` follows the same merge rule, with the base coming from
-whatever was in effect when we arrived at that leaf.
-
-Every reported diagnostic includes a `toleranceSource` string so you
-can trace which layer actually applied:
-
-- `suite.default`
-- `test.tolerance`
-- `test.tolerance.per_field[out.b]`
-
-## Path syntax in `per_field`
-
-Paths use `.` to descend into struct members and `[i]` to index into
-sequences:
-
-```yaml
-per_field:
-  return.L:           { abs: 0.5 }      # struct member
-  out[2]:             { abs: 1.0e-4 }   # array cell
-  q[0].x:             { rel: 1.0e-6 }   # array of struct
-  return.v[2]:        { ulp: 1 }        # struct with array member
-```
-
-With `mode: sweep`, a `per_field` entry applies to that output in every
-row of the CSV. Write `return`, not `row[3].return`.
-
-A path that doesn't resolve in the expected shape is a load-time error
-(`validateTolerancePaths` check). "Doesn't resolve" covers unknown keys,
-out-of-range indices, and intermediate kind mismatches.
-
-v1.1 made the full multi-segment path work -- v1.0 would silently stop
-after the first segment (see RELEASE_NOTES "Interpreter fix"). If you
-had to flatten out a `return.v[2]` workaround in v1.0, v1.1 accepts it
-natively.
-
-## Non-FP leaves
-
-Tolerance bounds (`abs` / `rel` / `ulp`) on non-FP leaves are a load-
-time error. Specifically, attaching `{ abs: ... }` to a `per_field` path
-that resolves to:
-
-- `bool`
-- `int` / `unsigned int`
-- `string`
-
-fails `validateTolerancePaths` at load time. Integer and string
-comparison is always exact; there is no tolerance for "almost true".
-
-If you need loose string compare (case-insensitive, whitespace-trimmed),
-the plan defers that to a `normalize: {trim, case_insensitive}` key in a
-future release. It is not in v1.1.
-
-## Half precision
-
-CTL `half` is 16-bit IEEE 754. When an author writes `return: 0.1` in
-YAML and the CTL function returns `half`, the two values cannot be bit-
-identical -- `0.1` is not exactly representable in either float or half.
-
-ctltest handles this by **rounding the authored value to nearest-even
-half once on compare**. Against a `Kind::Half` leaf the comparison is:
-
-```
-half  hExp = static_cast<float>(author_value);   // round-to-nearest-even
-float evHalf = static_cast<float>(hExp);         // exact upcast
-compareFloat(evHalf, got.f, tol, ...);
-```
-
-The diagnostic renders both forms:
-
-- the authored decimal (`0.1`)
-- the rounded-half bit pattern (`0x2e66` becomes `0.099976`)
-
-so authors can reason about sub-ULP drift against the actual
-representable half.
-
-## ULP semantics
-
-ULP is computed on `float32`. The formula saturates at `INT64_MAX` for
-NaN / infinity on either side; those are treated as "non-matching"
-unless bit-identical.
-
-`ulp: N` in isolation means "pass if the ULP distance is <= N in
-float32".
-
-In **image mode** any use of `ulp:` requires an explicit
-`image.ulp_precision` key so authors don't silently interpret a
-`ulp: 1` bound as half-ULP when the EXR happens to be 16-bit float.
-`float` (the v1 default) is the only accepted value today; `half` is
-reserved; `native` is reserved.
-
-For unit / sweep / snapshot oracles the pixel-type question doesn't
-arise -- `ulp:` is always float32 ULP.
-
-## Image mode extras
-
-Image oracles add one more tolerance surface:
-
-```yaml
-tolerance:
-  abs: 1.0e-4
-  per_channel:
-    R: { ulp: 2 }
-    A: { abs: 0.0 }     # alpha is authored, must be exact
-image:
-  ulp_precision: float
-oracle:
-  exr: ref.exr
-  max_failing_pixels: 2
-```
-
-- `per_channel` is keyed by EXR channel name (`R`, `G`, `B`, `A`, ...).
-  It merges on top of the test-level tolerance.
-- `max_failing_pixels` sets a cap on per-pixel, per-channel failures
-  before the case is declared failing. Useful for edge-of-gamut
-  rasterization tests where 1-2 boundary pixels drift.
-  - `0` (default) -- any mismatch fails.
-  - `N > 0` -- up to N channel-pixels may fail.
-  - `-1` -- diagnostic-only; the case can't fail on pixel drift.
-
-## Common idioms
-
-**"Tight by default, loose on one hot spot"**:
-
-```yaml
-tolerance:
-  abs: 1.0e-7
-  per_field:
-    return.highlight: { abs: 1.0e-3 }    # headroom drift
-```
-
-**"Relative for large values, absolute near zero"**:
+An answer passes if it meets **any one** of the limits you set. Adding a limit
+can only make a test easier to pass, never harder.
 
 ```yaml
 tolerance:
@@ -219,37 +34,115 @@ tolerance:
   rel: 1.0e-6
 ```
 
-Under the OR rule, `abs` catches values near zero (where `rel` is
-undefined or huge), `rel` catches large values (where `1e-6 abs` is
-pointlessly tight).
+This pair is useful when a function gives both small and large answers. `abs`
+takes care of answers near zero, and `rel` takes care of large ones.
 
-**"Known libm-drift slop via ULPs"**:
+## Limits from `defaults`
+
+A test keeps the limits from `defaults` unless it sets the same one itself:
 
 ```yaml
-tolerance:
-  ulp: 4
+defaults:
+  tolerance:
+    abs: 1.0e-6
+    rel: 1.0e-6
+
+tests:
+  - id: less_exact
+    tolerance:
+      abs: 1.0e-3          # used in place of 1.0e-6
+                           # rel is still 1.0e-6
 ```
 
-Four float ULPs is ~2.4e-7 near 1.0 -- tight enough to catch logic
-errors, loose enough to absorb vendor libm differences on exp/log/pow.
+So if you write only `ulp: 2`, the test still has `abs: 1.0e-6` from `defaults`,
+and passes if it meets either one. To use `ulp` alone, switch the others off by
+setting them to zero:
 
-**"Force exact on integer-like outputs in a mostly-FP struct"**:
+```yaml
+    tolerance: { abs: 0.0, rel: 0.0, ulp: 2 }
+```
+
+## A different limit for one value
+
+`per_field` gives one output, struct member or array place its own limit:
 
 ```yaml
 tolerance:
   abs: 1.0e-6
   per_field:
-    return.count: {}        # empty -- no bounds; compare exactly
+    return.L: { abs: 0.5 }          # a member of the struct it returns
+    curve[2]: { abs: 1.0e-4 }       # the third number in an array
+    q[0].x:   { abs: 1.0e-4 }       # a member of a struct in an array
 ```
 
-Integer leaves compare exactly regardless of what `abs`/`rel`/`ulp` are
-set to, so the override is strictly cosmetic here; omitting the
-per_field entry has the same effect.
+Counting starts at 0. The same rules apply: a limit you do not mention stays as
+it was.
 
-## Further reading
+- In a `table`, it applies to every row.
+- With CSV files, it applies to that output in every row. Write `return`, not
+  `row[3].return`.
+- If the name does not match any output, the test fails and says
+  `per_field key does not resolve`.
 
-- [`lib/Oracle.cc`](../lib/Oracle.cc) -- `compareFloat` and `walk` carry
-  the canonical semantics; each branch of `Value::Kind` documents what
-  it does.
-- [`YAML_SCHEMA.md`](./YAML_SCHEMA.md) "Tolerance block" -- the user-
-  facing authoring syntax.
+For images, use `per_channel` with the channel's name:
+
+```yaml
+tolerance:
+  abs: 1.0e-6
+  per_channel:
+    B: { abs: 1.0e-5 }
+```
+
+## What has to match exactly
+
+- Whole numbers, `true`/`false` and text. A `per_field` limit on one of these is
+  an error, and `tolerance` does not affect them.
+- Everything, if no limit is set at all.
+
+## Half precision
+
+A `half` has far fewer digits than a `float`. Before comparing, `ctltest` rounds
+your expected answer to the nearest half, because that is the best the function
+can do. You can write `0.1` and it will match a half that holds 0.1 as closely
+as a half can.
+
+Use `abs` for half values, and allow more than you would for a float.
+`abs: 5.0e-4` is a good start for values from 0 to 1.
+
+`ulp` is not useful here, because it counts float steps. One step between two
+halves is thousands of float steps.
+
+In the results, a half is shown with its stored bits, such as
+`0.0999756 (half 0x2e66)`.
+
+## Images
+
+- To use `ulp` in an image test, add `ulp_precision: float` under `image`.
+- `max_failing_pixels` lets a few values be wrong. It counts values, not whole
+  pixels: one that is wrong in red, green and blue counts as 3. Use 0 or more.
+  The default is 0.
+
+## Choosing a limit
+
+1. Start small, with `abs: 1.0e-6` for a float.
+2. If the test fails, read the numbers in brackets. They show how far off the
+   answer is, measured all three ways:
+   ```
+   at return: expected 0.45866, got 0.458656 [abs=3.540e-06 rel=7.718e-06 ulp=119]
+   ```
+3. Work out why. In this one, the expected answer was typed with too few digits,
+   and writing `0.45865645` fixes it. `pow`, `exp` and `log` can also give
+   slightly different answers on Mac, Linux and Windows, usually by a few float
+   steps. An error much larger than that is more likely to be a mistake.
+4. Set the limit a little above what you saw, not far above. A limit that is too
+   large hides mistakes.
+
+## Which limit was used
+
+The end of each message says where the limit came from:
+
+| Text | Where the limit came from |
+|------|---------------------------|
+| `test.tolerance` | The test, or `defaults` |
+| `test.tolerance.per_field[return.b]` | The `per_field` line for `return.b` |
+| `image.per_channel` | The `per_channel` line for that channel |
