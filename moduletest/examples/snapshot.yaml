@@ -1,0 +1,48 @@
+# snapshot: save the answers from one run, then check that they never change.
+#
+# Use it when     there are too many numbers to type, or you are about to tidy
+#                 up some code and want to know if its answers change.
+# Use another     if you know the right answer (inline.yaml, table.yaml). A
+# one             snapshot can not tell you that the saved answers were right,
+#                 only that they are different now. Check them before you save.
+#
+# Run it:  ctltest snapshot.yaml
+#
+# Save the answers for the first time (the file must not exist yet):
+#   ctltest --update-snapshots --allow-new-snapshots snapshot.yaml
+#
+# Save new answers after changing the function on purpose:
+#   ctltest --update-snapshots snapshot.yaml
+#   git diff snapshots/          <- always look at what changed
+#
+# Keep the saved file in git, along with the test.
+
+version: 1
+suite: snapshot_example
+
+modules:
+  - example
+
+module_paths:
+  - .
+
+defaults:
+  tolerance:
+    abs: 1.0e-6
+
+tests:
+
+  - id: encode_curve_has_not_changed
+    description: 33 points along the curve.
+    function: example::encode_curve
+    oracle:
+      snapshot:
+        path: snapshots/encode_curve.yaml
+        writable: true                # let --update-snapshots replace the file
+
+  # Without `writable: true`, no option can replace the file. Use this short
+  # form for answers that should never change.
+  - id: encode_curve_is_locked
+    function: example::encode_curve
+    oracle:
+      snapshot: snapshots/encode_curve.yaml

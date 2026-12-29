@@ -1,0 +1,63 @@
+# table: many sets of values for one function, one set per row.
+#
+# Use it when     you want to try the same function with several inputs, such
+#                 as the ends of a range, the middle, and values outside it.
+# Use another     for hundreds of rows, or values that come from a spreadsheet
+# one             or a script (csv.yaml).
+#
+# A table takes the place of `inputs` and `oracle`.
+#
+# Run it:       ctltest table.yaml
+# Run one row:  ctltest --filter 'clamp[2]' table.yaml
+
+version: 1
+suite: table_example
+
+modules:
+  - example
+
+module_paths:
+  - .
+
+defaults:
+  tolerance:
+    abs: 1.0e-6
+
+tests:
+
+  # Each row lists the inputs, then the expected answer. Each row is its own
+  # test. These are named clamp[0], clamp[1] and so on, counting from 0.
+  - id: clamp
+    function: example::clamp_range
+    table:
+      inputs:  [x, lo, hi]
+      outputs: [return]
+      rows:
+        #  x     lo   hi   expected
+        - [-2.5, 0.0, 1.0, 0.0]       # too low
+        - [0.0,  0.0, 1.0, 0.0]       # exactly lo
+        - [0.42, 0.0, 1.0, 0.42]      # in range
+        - [1.0,  0.0, 1.0, 1.0]       # exactly hi
+        - [2.5,  0.0, 1.0, 1.0]       # too high
+
+  # Several outputs: add a column for each one.
+  - id: sort_two
+    function: example::sort_two
+    table:
+      inputs:  [a, b]
+      outputs: [smaller, larger]
+      rows:
+        #  a     b    smaller larger
+        - [5.0,  3.0, 3.0,    5.0]
+        - [3.0,  5.0, 3.0,    5.0]
+        - [-1.0, 0.0, -1.0,   0.0]
+
+  # A struct or an array takes up one place in the row.
+  - id: scale_color
+    function: example::scale_color
+    table:
+      inputs:  [c, gain]
+      outputs: [return]
+      rows:
+        - [{ r: 0.1, g: 0.2, b: 0.4 }, 2.0, { r: 0.2, g: 0.4, b: 0.8 }]
+        - [{ r: 0.1, g: 0.2, b: 0.4 }, 0.0, { r: 0.0, g: 0.0, b: 0.0 }]

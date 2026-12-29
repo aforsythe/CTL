@@ -1,0 +1,82 @@
+# inline: write the expected answer right in the test.
+#
+# Use it when     you know the right answer, and it is short enough to type.
+#                 This is the one to start with.
+# Use another     for many sets of values (table.yaml), or for an answer with
+# one             more numbers than you want to type (snapshot.yaml).
+#
+# Run it:  ctltest inline.yaml
+
+version: 1
+suite: inline_example
+
+modules:
+  - example               # loads example.ctl
+
+module_paths:
+  - .                     # look in the same folder as this file
+
+defaults:
+  tolerance:
+    abs: 1.0e-6           # how far off an answer may be and still pass
+
+tests:
+
+  # One answer. "return" means the value the function returns.
+  - id: clamp_lowers_a_high_value
+    description: 2.5 is above the limit of 1, so we get 1.
+    function: example::clamp_range
+    inputs:
+      x: 2.5
+      lo: 0.0
+      hi: 1.0
+    oracle:
+      inline:
+        return: 1.0
+
+  # The same kind of test on fewer lines.
+  - id: clamp_keeps_a_value_in_range
+    function: example::clamp_range
+    inputs: { x: 0.42, lo: 0.0, hi: 1.0 }
+    oracle: { inline: { return: 0.42 } }
+
+  # Several outputs. Give an answer for each one, using its name in the CTL.
+  - id: sort_two_numbers
+    function: example::sort_two
+    inputs: { a: 5.0, b: 3.0 }
+    oracle:
+      inline:
+        smaller: 3.0
+        larger: 5.0
+
+  # Leaving an output unchecked. You have to say so, so that an output is never
+  # skipped by accident.
+  - id: check_only_the_smaller_number
+    function: example::sort_two
+    inputs: { a: 5.0, b: 3.0 }
+    ignore_outputs: [larger]
+    oracle: { inline: { smaller: 3.0 } }
+
+  # A struct. List every member. `per_field` gives one member its own limit.
+  - id: scale_a_color
+    function: example::scale_color
+    inputs:
+      c: { r: 0.1, g: 0.2, b: 0.4 }
+      gain: 2.0
+    tolerance:
+      per_field:
+        return.b: { abs: 1.0e-5 }
+    oracle:
+      inline:
+        return: { r: 0.2, g: 0.4, b: 0.8 }
+
+  # A problem you know about but have not fixed. 0.5 * 255 is 127.5, which
+  # should round to 128, but the function gives 127. The test counts as a pass
+  # for now. Once the function is fixed it reports UNEXPECTED PASS, which
+  # reminds you to delete the known_failure line.
+  - id: half_should_round_up
+    description: Known problem. to_8bit drops the fraction.
+    function: example::to_8bit
+    inputs: { x: 0.5 }
+    known_failure: true
+    oracle: { inline: { return: 128 } }

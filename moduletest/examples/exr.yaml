@@ -1,0 +1,60 @@
+# exr: run a whole image through a function and compare the result with a
+# reference image.
+#
+# Use it when     the function works on pixels, and you have an image that you
+#                 trust: from another program, an earlier release, or a
+#                 published reference.
+# Use another     to find out why something is wrong. An image tells you that a
+# one             pixel is off, but a few single pixels in a table are easier
+#                 to follow (table.yaml). It is a good idea to have both.
+#
+# This needs `mode: image`, which means "read the inputs from an image".
+#
+# Run it:  ctltest exr.yaml
+
+version: 1
+suite: exr_example
+
+modules:
+  - example
+
+module_paths:
+  - .
+
+defaults:
+  tolerance:
+    abs: 1.0e-6
+
+tests:
+
+  # The function runs once for each pixel. If the test fails, two images appear
+  # next to the reference so you can look at them: one ending in .actual.exr
+  # (what the function gave) and one ending in .diff.exr (the difference).
+  - id: warm_up_an_image
+    description: 32 pixels. The reference image was made in Python.
+    mode: image
+    function: example::warm_pixel
+    image:
+      input: images/input.exr
+      input_channels:  { r: R, g: G, b: B }                 # CTL input: image channel
+      output_channels: { R: r_out, G: g_out, B: b_out }     # image channel: CTL output
+    oracle:
+      exr: images/expected.exr
+
+  # The same test with every extra setting.
+  - id: warm_up_an_image_with_limits
+    mode: image
+    function: example::warm_pixel
+    image:
+      input: images/input.exr
+      input_channels:  { r: R, g: G, b: B }
+      output_channels: { R: r_out, G: g_out, B: b_out }
+      ulp_precision: float            # needed whenever an image test uses `ulp`
+    tolerance:
+      abs: 0.0                        # switch off the limit from `defaults`
+      ulp: 2                          # allow 2 float steps
+      per_channel:
+        B: { ulp: 4 }                 # one channel can have its own limit
+    oracle:
+      exr: images/expected.exr
+      max_failing_pixels: 2           # still pass if up to 2 values are wrong

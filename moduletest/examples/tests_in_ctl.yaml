@@ -1,0 +1,34 @@
+# Tests written in CTL: the CTL code does its own checking.
+#
+# Use it when     you need a loop, you want to check a rule instead of exact
+#                 numbers ("it never goes down"), or you want to look at a value
+#                 partway through a calculation.
+# Use another     whenever you can write down the inputs and the answers. A
+# one             table is shorter, and its messages say more.
+#
+# This needs `mode: ctl_native`, which means "the test is written in CTL".
+# The tests are in test_example.ctl. This file lists the ones to run, so
+# remember to add an entry here for each new test.
+#
+# Run it:  ctltest tests_in_ctl.yaml
+
+version: 1
+suite: tests_in_ctl_example
+
+modules:
+  - test_example
+
+module_paths:
+  - .
+
+tests:
+
+  - id: encode_then_decode
+    description: Encoding and then decoding gives the same value back.
+    mode: ctl_native
+    function: test_example::test_encode_then_decode
+
+  - id: encode_never_goes_down
+    description: A brighter input never gives a darker output.
+    mode: ctl_native
+    function: test_example::test_encode_never_goes_down

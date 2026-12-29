@@ -10,3 +10,11 @@ tests/selftest/sweep_csv.yaml
 tests/selftest/image_conformance.yaml
 tests/selftest/snapshot.yaml
 tests/selftest/ctl_native.yaml
+
+# The examples run too, so that they can not go out of date.
+examples/inline.yaml
+examples/table.yaml
+examples/csv.yaml
+examples/exr.yaml
+examples/snapshot.yaml
+examples/tests_in_ctl.yaml
