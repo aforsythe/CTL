@@ -1704,6 +1704,29 @@ void testCsvOracleAlignment()
         CHECK(!v.failures.empty());
     }
 
+    // More than one row: the extra rows would never be checked, so say so.
+    {
+        const std::string longCsv = td / "two_rows.csv";
+        std::ofstream f(longCsv);
+        f << "x,return\n0.5,1.0\n0.5,999.0\n";
+        f.close();
+
+        TestCase tc;
+        tc.tolerance.abs = 1e-6;
+        tc.oracle.kind = OracleSpec::Kind::Csv;
+        tc.oracle.csvPath = longCsv;
+        std::map<std::string, Value> outputs;
+        outputs["x"]      = Value::makeFloat(0.5);
+        outputs["return"] = Value::makeFloat(1.0);   // matches the first row
+        OracleVerdict v = oracle.check(tc, outputs);
+        CHECK(!v.passed);
+        CHECK_EQ(v.failures.size(), size_t(1));
+        if (!v.failures.empty()) {
+            CHECK_CONTAINS(v.failures[0].gotText, "2 rows");
+            CHECK_CONTAINS(v.failures[0].expectedText, "mode: sweep");
+        }
+    }
+
     // Missing CSV file to load failure diagnostic.
     {
         TestCase tc;
