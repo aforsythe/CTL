@@ -12,13 +12,13 @@
 //   --output FILE                    Write reporter output to FILE. Default: stdout.
 //   --filter GLOB                    Run only cases whose id matches GLOB (shell-style).
 //   --no-color                       Disable ANSI color in console reporter.
-//   --update-snapshots[=force]       Write snapshot oracles. `force` also overwrites existing.
-//   --allow-new-snapshots            Record missing snapshots on first run without failing.
+//   --update-snapshots[=force]       Replace saved snapshots that do not match. `force` does the same.
+//   --allow-new-snapshots            With --update-snapshots, also save snapshots that do not exist yet.
 //   -h, --help                       This help text.
 //
 // --update-snapshots and --allow-new-snapshots set the CTL_TEST_UPDATE_SNAPSHOTS
 // and CTL_TEST_ALLOW_NEW_SNAPSHOTS env vars that SnapshotOracle reads directly;
-// the per-test `writable: true` gate in YAML still has to opt in.
+// a test's snapshot is only written if the YAML says `writable: true`.
 
 #include "CaseModel.h"
 #include "ConsoleReporter.h"
@@ -78,8 +78,9 @@ void usage(const char* argv0) {
         "  --output FILE                    write reporter output to FILE\n"
         "  --filter GLOB                    only run cases whose id matches GLOB\n"
         "  --no-color                       disable ANSI color (console)\n"
-        "  --update-snapshots[=force]       write snapshot oracles (force overwrites existing)\n"
-        "  --allow-new-snapshots            record missing snapshots without failing the run\n"
+        "  --update-snapshots               save new answers for snapshots that do not match\n"
+        "  --allow-new-snapshots            with --update-snapshots, also save answers for\n"
+        "                                   snapshots that do not exist yet\n"
         "  -h, --help                       show this help\n",
         argv0);
 }
@@ -158,7 +159,7 @@ std::vector<std::string> expandInputs(const std::vector<std::string>& inputs) {
                  it.increment(ec))
             {
                 if (ec) break;
-                // `snapshots/` holds oracle outputs, not suites -- don't descend.
+                // `snapshots/` holds saved answers, not suites -- don't descend.
                 if (it->is_directory(ec) && it->path().filename() == "snapshots") {
                     it.disable_recursion_pending();
                     continue;

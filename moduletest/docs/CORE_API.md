@@ -3,8 +3,7 @@
 `ctltest_core` is the static library that powers both the in-tree
 `ctltest_run_one` driver (ctest's entry point) and the installed
 `ctltest` CLI. Downstream projects that want to embed the runner -- a
-custom front-end, an IDE integration, an in-process CI harness -- link
-against this library.
+program of your own, an editor plugin, a CI tool -- link against this library.
 
 This document is a reference, not a tutorial. For an overview of how
 the pieces fit together see [`ARCHITECTURE.md`](./ARCHITECTURE.md). For
@@ -80,8 +79,8 @@ struct Value {
 };
 ```
 
-- `Half` is a distinct kind from `Float` so the oracle rounds to
-  nearest-even half before compare and renders the half bit pattern in
+- `Half` is a distinct kind from `Float` so that `compareTyped` can round the
+  expected answer to the nearest half before comparing and renders the half bit pattern in
   diagnostics (see [`TOLERANCE.md`](./TOLERANCE.md) "Half precision").
 - In numeric paths `Half` is treated like `Float` -- any compare that
   accepts `Float` accepts `Half`.
@@ -120,7 +119,7 @@ struct OracleSpec {
 
     // Exr
     std::string exrRefPath;
-    int max_failing_pixels = 0;   // 0 = any fails, -1 = no cap, N>0 = tolerate up to N
+    int max_failing_pixels = 0;   // how many values may be wrong; use 0 or more
 
     // Snapshot
     std::string snapshotPath;
@@ -135,9 +134,18 @@ relative to the suite YAML's directory.
 
 ### `TestCase` / `Suite`
 
-See [`CaseModel.h`](../lib/CaseModel.h) for the full definitions --
-fields line up one-to-one with YAML keys documented in
-[`YAML_SCHEMA.md`](./YAML_SCHEMA.md).
+See [`CaseModel.h`](../lib/CaseModel.h) for the full definitions. Most fields
+match a YAML key described in [`YAML_SCHEMA.md`](./YAML_SCHEMA.md).
+
+A `table` has no type of its own. `loadSuite` adds one `TestCase` to
+`Suite::tests` for each row:
+
+| Field | What it holds for a table row |
+|-------|-------------------------------|
+| `id` | `clamp[2]`, the id from the YAML with the row number |
+| `tableId` | `clamp`, the id from the YAML. Empty for a test without a `table`. |
+| `description` | The row's inputs, then the description from the YAML |
+| `namedInputs`, `oracle.inlineExpected` | The values from the row |
 
 ## Parse -- `YamlLoader.h`
 
@@ -147,26 +155,31 @@ Suite loadSuite(const std::string& yamlPath);
 
 Loads and validates a suite YAML. Throws `LoadError` with
 `path:line:col: message` on any malformed input, missing required key,
-unknown tolerance key, or invalid mode.
+unknown key, or invalid mode.
 
 `LoadError` exposes `path()`, `line()`, `col()` for programmatic
 formatting.
 
 Validation performed at load time:
 
-- `version: 1` gate.
-- Required keys per test (`id`, `function`, mode-appropriate
-  `inputs` / `sweep` / `image` / `oracle`).
-- Oracle disjointness (exactly one of `inline`, `csv`, `exr`,
-  `snapshot`).
+- `version` is `1`.
+- No unknown keys, and no two tests with the same `id`.
+- The keys each test needs are there: `id`, `function`, and `sweep`, `image` or
+  `oracle` where the mode needs them.
+- `oracle` has exactly one of `inline`, `csv`, `exr`, `snapshot`.
+- Every row of a `table` has the right number of values, and the test has no
+  `inputs`, `oracle` or other mode.
 - `ulp_precision` presence if image tolerance uses `ulp:`.
-- Per-mode forbidden-key checks (`inputs:` not allowed in `sweep` /
-  `image` / `ctl_native`; `oracle:` not allowed in `ctl_native`).
+- No keys that belong to another mode (`inputs:` is not allowed in `sweep` /
+  `image` / `ctl_native`; `oracle:` is not allowed in `ctl_native`).
 
-Validation *not* performed at load time (deferred to run time because
-it requires the interpreter): tolerance-path resolution against the
-actual CTL signature. That's done by
-`Oracle.h::validateTolerancePaths` once outputs are known.
+`loadSuite` does not check that the kind of `oracle` suits the mode. `csv` needs
+`mode: sweep`, and `exr` needs `mode: image`.
+
+Some mistakes can only be found when the test runs, because they depend on the
+CTL function: a missing or extra output, a struct with a member left out, or a
+`per_field` name that matches no output. `Oracle.h::validateTolerancePaths` does
+the last one.
 
 ## Interpreter -- `InterpRunner.h`
 
@@ -247,7 +260,7 @@ but those are interpreter-internal tests. The ctltest boundary is
 `TypeStorage` only, and keeping it that way is how the framework stays
 correct across struct/array/nested composites.
 
-## Oracles -- `Oracle.h` + subclasses
+## Comparing answers -- `Oracle.h`
 
 ```cpp
 class Oracle {
@@ -259,9 +272,9 @@ public:
 };
 ```
 
-Each concrete oracle (`InlineOracle`, `CsvOracle`, `ExrOracle`,
-`SnapshotOracle`) constructs a verdict by walking the expected and
-observed trees via `compareTyped`:
+`InlineOracle`, `CsvOracle` and `SnapshotOracle` compare the expected and actual
+values with `compareTyped`. Images do not use this class. `Runner.cc` calls
+`compareImages` for them.
 
 ```cpp
 void compareTyped(const std::string&     basePath,
@@ -272,18 +285,15 @@ void compareTyped(const std::string&     basePath,
                   std::vector<Diagnostic>& out);
 ```
 
-- `basePath` is the output-arg name for `unit` oracles; empty for the
-  top level of a snapshot map.
-- `baseTolerance` should already have `suite.default` merged with
-  `tests[i].tolerance` before this call; per-field sharpening happens
-  inside `compareTyped`.
+- `basePath` is the name of the output, such as `return`.
+- `baseTolerance` should already have the test's `tolerance` merged over
+  `defaults.tolerance`. `compareTyped` applies `per_field`.
 - `baseSource` is a human-readable tag describing where the tolerance
   came from; diagnostics carry it through to reporters.
 
 `validateTolerancePaths(basePath, tol, shape, out)` sanity-checks that
 every `per_field` key resolves to a leaf of the right kind in `shape`.
-Call this once the expected shape is known -- usually right after
-building the oracle for a test.
+Call this once the outputs are known, before comparing them.
 
 ## Reporters -- `Reporter.h` + subclasses
 
@@ -368,8 +378,8 @@ std::vector<TestAssertion> asserts = drainAssertions();
 preloaded. `InterpRunner` uses this factory internally -- you rarely
 need to call it from client code.
 
-The assertion buffer is `thread_local`. If you spin up your own
-parallelism around `runBatch` or `runCtlNative`, each thread drains its
+The assertion buffer is `thread_local`. If you run your own
+threads around `runBatch` or `runCtlNative`, each thread drains its
 own buffer.
 
 ## Complete example: embed the runner
@@ -396,8 +406,8 @@ Same as `ctltest_run_one`, minus the CLI argument handling.
   inside v1.
 - **`InterpRunner` API**: stable. `runBatch` and `runCtlNative` are the
   only additions since v0.1.
-- **`Oracle` and `Reporter` interfaces**: stable. Adding a new concrete
-  oracle / reporter type is the non-breaking path.
+- **`Oracle` and `Reporter` interfaces**: stable. You can add a new class that
+  implements one of them without breaking existing code.
 - **`TestKit`**: expanding -- `expect_near_*` variants planned. Existing
   `TestAssertion::Kind` values won't be renumbered.
 - **Snapshot YAML format**: stable inside v1. The banner comment is

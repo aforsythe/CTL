@@ -72,8 +72,7 @@ to_half(float x)
 }
 
 // 1D LUT summing pass -- exercises array-of-scalar table marshaling.
-// size is intentionally fixed at 8 so YAML tests can author the values
-// inline without hitting the large-table threshold.
+// The size is fixed at 8 to keep the YAML test short.
 float
 lut_sum8(float lut[8])
 {

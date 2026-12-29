@@ -84,8 +84,8 @@ struct OracleSpec {
     // reference drives comparison; extras on the actual side are flagged.
     std::string  exrRefPath;
 
-    // Image-mode only: cap on per-pixel, per-channel failures before a case
-    // is declared failing. 0 means "any mismatch fails". <0 means "no cap".
+    // Image mode only: how many values may be wrong before the test fails,
+    // counting each channel of a pixel separately. A negative number acts like 0.
     int max_failing_pixels = 0;
 
     // For Snapshot: path to the on-disk YAML snapshot. The snapshot contains
@@ -112,7 +112,7 @@ struct SweepSpec {
 // ImageSpec -- used when TestCase::mode == Image. A source EXR is read into
 // per-channel float32 planes and fed through the CTL function pixel-by-pixel
 // (width*height samples, batched into maxSamples() lanes). Output channels
-// are collected into an Image and handed to ExrOracle for the diff.
+// are collected into an Image and handed to compareImages.
 //
 // inputChannelMap : CTL input-arg name to source EXR channel name.
 // outputChannelMap: destination EXR channel name to CTL output-arg name.
@@ -162,7 +162,7 @@ struct TestCase {
     // How the return value is addressed in oracle/tolerance paths.
     std::string returnsName = "return";
 
-    // Tags for filtering; known-failure inversion (v0.5).
+    // Labels from the YAML. Nothing reads them yet.
     std::vector<std::string> tags;
     bool knownFailure = false;
 };
