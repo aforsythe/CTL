@@ -386,6 +386,9 @@ Suite loadSuite(const std::string& yamlPath) {
 
         if (tc.mode != TestCase::Mode::CtlNative) {
             tc.oracle = parseOracle(yamlPath, require(tn, "oracle", yamlPath));
+            if (tc.oracle.kind == OracleSpec::Kind::Exr && tc.mode != TestCase::Mode::Image) {
+                fail(yamlPath, tn["oracle"], "an 'exr' oracle needs 'mode: image'");
+            }
         }
 
         // In image mode, authors writing `ulp:` must opt into a precision

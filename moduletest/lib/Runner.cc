@@ -32,9 +32,9 @@ std::unique_ptr<Oracle> makeOracle(const TestCase& tc) {
       case OracleSpec::Kind::Csv:
           return std::unique_ptr<Oracle>(new CsvOracle());
       case OracleSpec::Kind::Exr:
-          // Image mode bypasses the single-output Oracle interface -- it has
-          // its own pipeline via runImage(). Caller should never hit this.
-          return std::unique_ptr<Oracle>();
+          // Images are compared in runImage(). loadSuite reports this mistake
+          // first, so only a suite built in C++ gets here.
+          throw RunError("an 'exr' oracle needs 'mode: image'");
       case OracleSpec::Kind::Snapshot:
           return std::unique_ptr<Oracle>(new SnapshotOracle());
     }

@@ -2261,6 +2261,26 @@ void testInputsThatAreNotNumbers()
     CHECK(run("of_float", Value::makeInt(2)).outcome            == CaseResult::Outcome::Pass);
 }
 
+// This used to call a member function through a null pointer.
+void testExrNeedsImageMode()
+{
+    Section s("oracle exr without mode: image");
+
+    const std::string err = loadErrorText(
+        "version: 1\nmodules: [st_scalar]\ntests:\n"
+        "  - id: a\n    function: st_scalar::identity_f\n    inputs: { x: 1.0 }\n"
+        "    oracle: { exr: ref.exr }\n");
+    CHECK_CONTAINS(err, "'mode: image'");
+    CHECK_CONTAINS(err, ":7:");   // line of the oracle
+
+    // A test built in C++ does not go through the loader.
+    TestCase tc = makeScalarCase("exr", 0.5, 0.5);
+    tc.oracle.kind = OracleSpec::Kind::Exr;
+    CaseResult r = runOneCase(tc);
+    CHECK(r.outcome == CaseResult::Outcome::Error);
+    CHECK_CONTAINS(r.errorMessage, "'mode: image'");
+}
+
 // ---------------------------------------------------------------- CLI subprocess
 
 namespace {
@@ -2649,6 +2669,7 @@ int main(int argc, char* argv[])
     if (want("UnknownInputChannelNames"))           TEST(testUnknownInputChannelNames);
     if (want("WholeNumbersAreExact"))               TEST(testWholeNumbersAreExact);
     if (want("InputsThatAreNotNumbers"))            TEST(testInputsThatAreNotNumbers);
+    if (want("ExrNeedsImageMode"))                  TEST(testExrNeedsImageMode);
     if (want("CliFilter"))                          TEST(testCliFilter);
     if (want("CliReporterSelection"))               TEST(testCliReporterSelection);
     if (want("CliBadArgs"))                         TEST(testCliBadArgs);
