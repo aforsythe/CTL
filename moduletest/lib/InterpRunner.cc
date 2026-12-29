@@ -66,7 +66,7 @@ InterpRunner::run(const std::string& functionName,
         try {
             bindNamedInput(inputs, a);
         } catch (const MarshalError& e) {
-            throw RunError(std::string("input bind failed: ") + e.what());
+            throw RunError("input '" + a->name() + "': " + e.what());
         }
     }
 
@@ -235,7 +235,7 @@ InterpRunner::runBatch(const std::string& functionName,
                     bindNamedInputLane(rows[offset + lane], a, lane);
                 } catch (const MarshalError& e) {
                     std::ostringstream os;
-                    os << "input bind failed (row " << (offset + lane) << "): " << e.what();
+                    os << "input '" << a->name() << "' (row " << (offset + lane) << "): " << e.what();
                     throw RunError(os.str());
                 }
             }

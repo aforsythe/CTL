@@ -2170,6 +2170,97 @@ void testUnknownInputChannelNames()
     CHECK_CONTAINS(r.errorMessage, "no input named 'kk'");
 }
 
+// 3.7 used to be cut down to 3 before it was compared, or passed in.
+void testWholeNumbersAreExact()
+{
+    Section s("whole numbers are not rounded down");
+
+    auto differences = [](const Value& expected, const Value& got) {
+        Tolerance tol;
+        tol.abs = 1.0;   // limits do not apply to whole numbers
+        std::vector<Diagnostic> out;
+        compareTyped("return", expected, got, tol, "test.tolerance", out);
+        return out.size();
+    };
+    CHECK_EQ(differences(Value::makeFloat(3.7),  Value::makeInt(3)),  size_t(1));
+    CHECK_EQ(differences(Value::makeFloat(3.7),  Value::makeUInt(3)), size_t(1));
+    CHECK_EQ(differences(Value::makeFloat(-0.5), Value::makeInt(0)),  size_t(1));
+    CHECK_EQ(differences(Value::makeFloat(3.0),  Value::makeInt(3)),  size_t(0));
+    CHECK_EQ(differences(Value::makeFloat(3.0),  Value::makeUInt(3)), size_t(0));
+    CHECK_EQ(differences(Value::makeInt(4),      Value::makeInt(3)),  size_t(1));
+
+    TempDir td;
+    {
+        std::ofstream f(td / "whole.ctl");
+        f << "namespace whole\n{\n"
+             "int same_int(int n) { return n; }\n"
+             "unsigned int same_uint(unsigned int n) { return n; }\n"
+             "}\n";
+    }
+    TestCase tc = makeScalarCase("whole", 0.0, 0.0);
+    tc.modulePaths = {td.path()};
+    tc.extraModules = {"whole"};
+    tc.namedInputs.clear();
+    tc.oracle.inlineExpected["return"] = Value::makeInt(3);
+    for (const char* fn : {"whole::same_int", "whole::same_uint"}) {
+        tc.functionName = fn;
+        tc.namedInputs["n"] = Value::makeFloat(3.0);
+        CHECK(runOneCase(tc).outcome == CaseResult::Outcome::Pass);
+        tc.namedInputs["n"] = Value::makeFloat(3.7);
+        CaseResult r = runOneCase(tc);
+        CHECK(r.outcome == CaseResult::Outcome::Error);
+        CHECK_CONTAINS(r.errorMessage, "whole number");
+    }
+}
+
+// Text used to be passed in as 0, so a misspelled `true` became false.
+void testInputsThatAreNotNumbers()
+{
+    Section s("inputs that CTL can not hold");
+
+    TempDir td;
+    {
+        std::ofstream f(td / "same.ctl");
+        f << "namespace same\n{\n"
+             "bool  of_bool(bool v) { return v; }\n"
+             "int   of_int(int v) { return v; }\n"
+             "unsigned int of_uint(unsigned int v) { return v; }\n"
+             "half  of_half(half v) { return v; }\n"
+             "float of_float(float v) { return v; }\n"
+             "}\n";
+    }
+    TestCase tc = makeScalarCase("same", 0.0, 0.0);
+    tc.modulePaths = {td.path()};
+    tc.extraModules = {"same"};
+    tc.namedInputs.clear();
+    auto run = [&](const std::string& fn, const Value& v) {
+        tc.functionName = "same::" + fn;
+        tc.namedInputs["v"] = v;
+        tc.oracle.inlineExpected["return"] = v;
+        return runOneCase(tc);
+    };
+
+    for (const char* fn : {"of_bool", "of_int", "of_uint", "of_half", "of_float"}) {
+        CaseResult r = run(fn, Value::makeString("0,5"));
+        CHECK(r.outcome == CaseResult::Outcome::Error);
+        CHECK_CONTAINS(r.errorMessage, "input 'v'");
+        CHECK_CONTAINS(r.errorMessage, "expected a number");
+        CHECK_CONTAINS(r.errorMessage, "0,5");
+    }
+    CHECK(run("of_bool", Value::makeString("ture")).outcome == CaseResult::Outcome::Error);
+
+    // Too large, or negative for an unsigned int.
+    CHECK_CONTAINS(run("of_int",  Value::makeInt(3000000000LL)).errorMessage, "whole number");
+    CHECK_CONTAINS(run("of_uint", Value::makeInt(-1)).errorMessage, "whole number");
+
+    // Values that fit still arrive unchanged.
+    CHECK(run("of_bool",  Value::makeBool(true)).outcome        == CaseResult::Outcome::Pass);
+    CHECK(run("of_int",   Value::makeInt(-1)).outcome           == CaseResult::Outcome::Pass);
+    CHECK(run("of_uint",  Value::makeInt(3000000000LL)).outcome == CaseResult::Outcome::Pass);
+    CHECK(run("of_half",  Value::makeFloat(0.5)).outcome        == CaseResult::Outcome::Pass);
+    CHECK(run("of_float", Value::makeInt(2)).outcome            == CaseResult::Outcome::Pass);
+}
+
 // ---------------------------------------------------------------- CLI subprocess
 
 namespace {
@@ -2556,6 +2647,8 @@ int main(int argc, char* argv[])
     if (want("RunSuiteCsvPerField"))                TEST(testRunSuiteCsvPerField);
     if (want("UnknownInputNames"))                  TEST(testUnknownInputNames);
     if (want("UnknownInputChannelNames"))           TEST(testUnknownInputChannelNames);
+    if (want("WholeNumbersAreExact"))               TEST(testWholeNumbersAreExact);
+    if (want("InputsThatAreNotNumbers"))            TEST(testInputsThatAreNotNumbers);
     if (want("CliFilter"))                          TEST(testCliFilter);
     if (want("CliReporterSelection"))               TEST(testCliReporterSelection);
     if (want("CliBadArgs"))                         TEST(testCliBadArgs);

@@ -121,17 +121,17 @@ void walk(const std::string& path,
       case Value::Kind::Int:
       case Value::Kind::UInt: {
           // Integer compare is always exact, whether got.kind is Int or UInt.
-          int64_t ev;
-          switch (expected.kind) {
-            case Value::Kind::Bool:  ev = expected.b ? 1 : 0; break;
-            case Value::Kind::Int:   ev = expected.i; break;
-            case Value::Kind::UInt:  ev = (int64_t)expected.u; break;
-            case Value::Kind::Float: ev = (int64_t)expected.f; break;
-            case Value::Kind::Half:  ev = (int64_t)expected.f; break;
-            default: ev = 0; break;
-          }
+          // An expected 3.7 must not match 3, so compare it as a decimal.
           int64_t gv = (got.kind == Value::Kind::UInt) ? (int64_t)got.u : got.i;
-          if (ev != gv) {
+          bool same = false;
+          switch (expected.kind) {
+            case Value::Kind::Int:   same = expected.i == gv; break;
+            case Value::Kind::UInt:  same = (int64_t)expected.u == gv; break;
+            case Value::Kind::Float:
+            case Value::Kind::Half:  same = expected.f == (double)gv; break;
+            default: break;
+          }
+          if (!same) {
               Diagnostic d;
               d.path = path;
               d.expectedText = leafText(expected);
