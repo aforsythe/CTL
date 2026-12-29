@@ -41,6 +41,20 @@ std::unique_ptr<Oracle> makeOracle(const TestCase& tc) {
     return std::unique_ptr<Oracle>(new InlineOracle());
 }
 
+// A misspelled name would otherwise be ignored when the input it was meant for
+// has a default value.
+void requireInput(const InterpRunner::FunctionSignature& sig,
+                  const std::string& functionName,
+                  const std::string& name)
+{
+    const auto& known = sig.inputNames;
+    if (std::find(known.begin(), known.end(), name) != known.end()) return;
+    std::string msg = "'" + functionName + "' has no input named '" + name + "'; ";
+    msg += known.empty() ? "it takes no inputs" : "its inputs are: ";
+    for (size_t i = 0; i < known.size(); ++i) msg += (i ? ", " : "") + known[i];
+    throw RunError(msg);
+}
+
 // Reject output shapes the varying-lane path can't represent yet. Image and
 // Sweep modes always dispatch varying; a StructType output arg hits the
 // known-unsupported path in SimdReg. Fail load-early instead of letting the
@@ -280,6 +294,8 @@ OracleVerdict runImage(const TestCase& tc, InterpRunner& interp) {
         return v;
     }
     if (!rejectVaryingStructOutputs(sig, v, "image")) return v;
+    for (const auto& kv : tc.image.inputChannelMap)
+        requireInput(sig, tc.functionName, kv.first);
 
     if (tc.oracle.kind != OracleSpec::Kind::Exr) {
         Diagnostic d;
@@ -533,6 +549,10 @@ CaseResult runOne(const TestCase& tc) {
         } else if (tc.mode == TestCase::Mode::CtlNative) {
             r.verdict = runCtlNative(tc, interp);
         } else {
+            const InterpRunner::FunctionSignature sig = interp.signature(tc.functionName);
+            for (const auto& kv : tc.namedInputs)
+                requireInput(sig, tc.functionName, kv.first);
+
             auto outputs = interp.run(tc.functionName, tc.namedInputs, tc.returnsName);
 
             // Validate per_field tolerance keys against the shape of the

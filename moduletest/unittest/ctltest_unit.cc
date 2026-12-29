@@ -2073,6 +2073,103 @@ void testRunSuiteCsvPerField()
     if (!typo.failures.empty()) CHECK_CONTAINS(typo.failures[0].gotText, "does not resolve");
 }
 
+// ---------------------------------------------------------------- mistakes that must be reported
+
+// Load `body` as a suite and return the error text, or "" if it loads.
+std::string loadErrorText(const std::string& body)
+{
+    const std::string p = writeTempFile(body, "load_error.yaml");
+    try { loadSuite(p); }
+    catch (const LoadError& e) { return e.what(); }
+    return "";
+}
+
+namespace {
+
+// Run one test and return its result.
+CaseResult runOneCase(const TestCase& tc)
+{
+    struct LastResult : Reporter {
+        void onSuiteBegin(const std::string&, size_t) override {}
+        void onCaseResult(const CaseResult& r) override { result = r; }
+        void onSuiteEnd(size_t, size_t, size_t, size_t, size_t) override {}
+        CaseResult result;
+    };
+    Suite suite;
+    suite.tests.push_back(tc);
+    LastResult rep;
+    runSuite(suite, rep);
+    rep.result.testcase = nullptr;   // it pointed into `suite`
+    return rep.result;
+}
+
+} // namespace
+
+// A misspelled name used to be ignored when the real input had a default value.
+void testUnknownInputNames()
+{
+    Section s("input names the CTL function does not have");
+
+    TestCase tc = makeScalarCase("typo", 1.5, 3.0);
+    tc.functionName = "st_scalar::with_default";   // (float x, float k = 2.0)
+    CHECK(runOneCase(tc).outcome == CaseResult::Outcome::Pass);
+
+    tc.namedInputs["kk"] = Value::makeFloat(100.0);
+    CaseResult r = runOneCase(tc);
+    CHECK(r.outcome == CaseResult::Outcome::Error);
+    CHECK_CONTAINS(r.errorMessage, "no input named 'kk'");
+    CHECK_CONTAINS(r.errorMessage, "x, k");        // the names it does have
+
+    // A known problem does not hide the mistake.
+    tc.knownFailure = true;
+    CHECK(runOneCase(tc).outcome == CaseResult::Outcome::Error);
+}
+
+// The same mistake in an image test, under input_channels.
+void testUnknownInputChannelNames()
+{
+    Section s("input_channels names the CTL function does not have");
+
+    TempDir td;
+    {
+        std::ofstream f(td / "gain.ctl");
+        f << "namespace gain\n{\n"
+             "void apply(float R, output float R_out, float k = 1.0) { R_out = R * k; }\n"
+             "}\n";
+    }
+    Image img;
+    img.width = 2;
+    img.height = 1;
+    img.channels["R"] = {0.25f, 0.5f};
+    img.channels["G"] = {0.75f, 1.0f};
+    writeImage(td / "in.exr", img);
+    Image ref = img;
+    ref.channels.erase("G");
+    writeImage(td / "ref.exr", ref);
+
+    TestCase tc;
+    tc.id = "image";
+    tc.mode = TestCase::Mode::Image;
+    tc.modulePaths = {td.path()};
+    tc.extraModules = {"gain"};
+    tc.functionName = "gain::apply";
+    tc.image.inputExrPath = td / "in.exr";
+    tc.image.outputChannelMap = {{"R", "R_out"}};
+    tc.oracle.kind = OracleSpec::Kind::Exr;
+    tc.oracle.exrRefPath = td / "ref.exr";
+
+    // Without input_channels, a channel the function does not use is fine.
+    CHECK(runOneCase(tc).outcome == CaseResult::Outcome::Pass);
+
+    tc.image.inputChannelMap = {{"R", "R"}};
+    CHECK(runOneCase(tc).outcome == CaseResult::Outcome::Pass);
+
+    tc.image.inputChannelMap["kk"] = "G";
+    CaseResult r = runOneCase(tc);
+    CHECK(r.outcome == CaseResult::Outcome::Error);
+    CHECK_CONTAINS(r.errorMessage, "no input named 'kk'");
+}
+
 // ---------------------------------------------------------------- CLI subprocess
 
 namespace {
@@ -2239,15 +2336,6 @@ void testCliBadArgs()
 }
 
 // ---------------------------------------------------------------- YAML edge cases
-
-// Load `body` as a suite and return the error text, or "" if it loads.
-std::string loadErrorText(const std::string& body)
-{
-    const std::string p = writeTempFile(body, "load_error.yaml");
-    try { loadSuite(p); }
-    catch (const LoadError& e) { return e.what(); }
-    return "";
-}
 
 void testYamlLoaderTagsAndAnchors()
 {
@@ -2466,6 +2554,8 @@ int main(int argc, char* argv[])
     if (want("RunSuiteKnownFailureInversion"))      TEST(testRunSuiteKnownFailureInversion);
     if (want("RunSuiteEmpty"))                      TEST(testRunSuiteEmpty);
     if (want("RunSuiteCsvPerField"))                TEST(testRunSuiteCsvPerField);
+    if (want("UnknownInputNames"))                  TEST(testUnknownInputNames);
+    if (want("UnknownInputChannelNames"))           TEST(testUnknownInputChannelNames);
     if (want("CliFilter"))                          TEST(testCliFilter);
     if (want("CliReporterSelection"))               TEST(testCliReporterSelection);
     if (want("CliBadArgs"))                         TEST(testCliBadArgs);
