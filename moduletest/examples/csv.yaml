@@ -1,0 +1,42 @@
+# csv: keep the inputs and the expected answers in two CSV files.
+#
+# Use it when     you have a long list of values, or they come from a
+#                 spreadsheet, a measurement, or a script.
+# Use another     for a few values. They are easier to read in the test itself
+# one             (inline.yaml). CSV can not hold structs or arrays, so use
+#                 inline for those too.
+#
+# This needs `mode: sweep`, which means "read the inputs from a CSV file".
+#
+# Run it:  ctltest csv.yaml
+
+version: 1
+suite: csv_example
+
+modules:
+  - example
+
+module_paths:
+  - .
+
+defaults:
+  tolerance:
+    abs: 1.0e-6
+
+tests:
+
+  # The first line of each file names the columns. The inputs file uses the
+  # names of the function's inputs. The expected file uses the names of its
+  # outputs, or "return".
+  #
+  # The first row of inputs goes with the first row of expected answers, and so
+  # on. All the rows together count as one test. If one is wrong, the message
+  # says which, counting from 0: "at row[3].return".
+  - id: encode_eleven_values
+    description: The expected answers were worked out in Python.
+    mode: sweep
+    function: example::encode
+    sweep:
+      inputs: csv/encode_inputs.csv
+    oracle:
+      csv: csv/encode_expected.csv

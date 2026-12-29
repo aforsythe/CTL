@@ -186,9 +186,8 @@ tests:
 
   - id: lut8_sum
     description: |
-      Fixed-size 1D LUT summed element-wise; lut[8] is authored inline
-      (below the inline-table threshold). Validates array-of-scalar
-      marshaling at sub-threshold size.
+      Sum of a fixed array of 8 numbers. Checks that an array of numbers is
+      passed in correctly.
     function: st_scalar::lut_sum8
     inputs:
       lut: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]

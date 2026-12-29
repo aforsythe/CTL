@@ -124,7 +124,7 @@ Tolerance parseTolerance(const std::string& path, const YAML::Node& n) {
 }
 
 OracleSpec parseOracle(const std::string& yamlPath, const YAML::Node& n) {
-    if (!n.IsMap()) fail(yamlPath, n, "oracle must be a map with exactly one of {inline, csv}");
+    if (!n.IsMap()) fail(yamlPath, n, "oracle must be a map with exactly one of: inline, csv, exr, snapshot");
     rejectUnknownKeys(yamlPath, n, "oracle",
                       {"inline", "csv", "exr", "snapshot", "max_failing_pixels"});
     OracleSpec o;
@@ -187,7 +187,7 @@ OracleSpec parseOracle(const std::string& yamlPath, const YAML::Node& n) {
         }
     }
     if (formCount != 1) {
-        fail(yamlPath, n, "oracle requires exactly one form; v0.5 supports: inline, csv, exr, snapshot");
+        fail(yamlPath, n, "oracle must have exactly one of: inline, csv, exr, snapshot");
     }
     return o;
 }

@@ -1,17 +1,13 @@
-# ctltest quickstart
+# Your first test
 
-Your first test in five minutes. This walks through a single scalar CTL
-function, a minimal YAML suite, and running under both `ctest` and the
-standalone `ctltest` CLI.
+This page takes you from nothing to a working test in about five minutes. You
+need to know a little CTL. You do not need to have used a testing tool before.
 
-If you want the full schema after this, see
-[`YAML_SCHEMA.md`](./YAML_SCHEMA.md). For the CTL-native escape hatch see
-[`TESTKIT_API.md`](./TESTKIT_API.md). For tolerance semantics see
-[`TOLERANCE.md`](./TOLERANCE.md).
+A test calls one of your CTL functions with values you pick, then checks that
+the answer is the one you expect. You write it once, in a small text file, and
+run it whenever you change your code.
 
----
-
-## 1. Lay out the files
+## 1. Make two files
 
 ```
 my_project/
@@ -20,10 +16,9 @@ my_project/
     mymodule_test.yaml
 ```
 
-## 2. The CTL module
+`mymodule.ctl` is the code to test:
 
 ```ctl
-// mymodule.ctl
 namespace mymodule
 {
 
@@ -36,108 +31,105 @@ scale(float x, float k)
 } // namespace mymodule
 ```
 
-## 3. The YAML suite
+`tests/mymodule_test.yaml` is the test:
 
 ```yaml
-# tests/mymodule_test.yaml
 version: 1
 suite: mymodule
 
 modules:
-  - mymodule
+  - mymodule              # loads mymodule.ctl
 
 module_paths:
-  - ..              # path relative to this YAML file's directory
+  - ..                    # the folder it is in, starting from this file
 
 defaults:
   tolerance:
-    abs: 1.0e-6
+    abs: 1.0e-6           # how far off an answer may be and still pass
 
 tests:
   - id: scale_by_two
-    description: scale(1.5, 2.0) == 3.0
     function: mymodule::scale
-    inputs:
-      x: 1.5
-      k: 2.0
-    oracle:
-      inline:
-        return: 3.0
+    inputs: { x: 1.5, k: 2.0 }
+    oracle: { inline: { return: 3.0 } }
 ```
 
-Three things to notice:
+The last four lines say: call `scale` with `x = 1.5` and `k = 2.0`, and expect to
+get back `3.0`.
 
-- `modules:` lists CTL modules to load; they're resolved against
-  `module_paths`, each of which is resolved relative to the YAML file.
-- `function:` is `module::name`. `inputs:` is keyed by CTL parameter name.
-- `oracle.inline` is keyed by output arg name. The return value is
-  addressed as `return` by default (override with `returns_name:`).
+`oracle` is ctltest's word for "where the right answer comes from", and `inline`
+means that it is written right there. `return` is the value the function
+returns.
 
-## 4. Run it
+Indentation matters in these files. Use spaces, not tabs, and line everything up
+as shown.
 
-**Standalone CLI** (installed alongside `ctlrender`):
+## 2. Run it
 
 ```
 ctltest tests/mymodule_test.yaml
 ```
 
-Expected output:
+You should see:
 
 ```
-suite: mymodule (1 cases)
-  [x] scale_by_two
-1 passed, 0 failed, 0 errored
+ctltest: mymodule -- 1 case
+  [PASS] scale_by_two  (255 us)
+
+summary: 1/1 passed
 ```
 
-**In a ctest-driven build** -- add the suite path to
-`moduletest/tests/manifest.txt` and regenerate:
+If you built CTL yourself and did not install it, `ctltest` is at
+`build/moduletest/cli/ctltest`.
+
+## 3. Make it fail
+
+Change `return: 3.0` to `return: 3.1` and run it again:
 
 ```
+ctltest: mymodule -- 1 case
+  [FAIL] scale_by_two  (248 us)
+      at return: expected 3.1, got 3 [abs=1.000e-01 rel=3.226e-02 ulp=419430] (tol: test.tolerance)
+
+summary: 0/1 passed, 1 failed
+```
+
+This tells you which value was wrong, what the test expected, and what the
+function gave. `abs=1.000e-01` is the size of the error, 0.1.
+
+Change it back to `3.0`.
+
+## 4. Try more values
+
+To try the same function with other values, add more tests. Each one needs its
+own `id`. A short test fits on one line:
+
+```yaml
+  - { id: scale_by_zero, function: "mymodule::scale", inputs: { x: 1.5, k: 0.0 }, oracle: { inline: { return: 0.0 } } }
+  - { id: scale_below_zero, function: "mymodule::scale", inputs: { x: -1.0, k: 4.0 }, oracle: { inline: { return: -4.0 } } }
+```
+
+If you have a long list of values, keep them in
+[CSV files](./YAML_SCHEMA.md#csv-values-kept-in-csv-files).
+
+## Where to go next
+
+| I want to... | Read |
+|---|---|
+| See the other ways to give the right answer, and when to use each one | [Giving the expected answer](./YAML_SCHEMA.md#giving-the-expected-answer) |
+| Copy a working example | [`examples/`](../examples/) |
+| Choose how close is close enough | [`TOLERANCE.md`](./TOLERANCE.md) |
+| Write a test in CTL, with a loop | [`TESTKIT_API.md`](./TESTKIT_API.md) |
+| Run some of the tests, or save the results to a file | [`CLI.md`](./CLI.md) |
+| Look up everything you can write in a test file | [`YAML_SCHEMA.md`](./YAML_SCHEMA.md) |
+
+## Adding a test to CTL itself
+
+If your test belongs to the CTL project, add its name to
+`moduletest/tests/manifest.txt`. It then runs with the rest of CTL's tests:
+
+```
+cmake -S . -B build
 cmake --build build
 ctest --test-dir build -L ctltest
 ```
-
-Each manifest entry becomes one `ctltest::<path>` test.
-
-## 5. See a failure
-
-Edit `oracle.inline.return` to `3.1` and rerun. Console output:
-
-```
-[ ] scale_by_two
-    return: expected 3.1, got 3
-      abs_err = 0.1
-      tolerance = abs:1e-06 (suite.default)
-1 passed => 0 passed, 1 failed
-```
-
-Every diagnostic includes the dotted path, the expected/got text, the
-observed error, and which tolerance was in effect and where it came from.
-
-## 6. Where to go next
-
-- **More inputs than you want to hand-author**: move to a CSV sweep. See
-  `examples/csv_sweep.yaml` and the `sweep:` section of
-  [`YAML_SCHEMA.md`](./YAML_SCHEMA.md).
-- **EXR-in, EXR-out conformance**: see `examples/aces_output_transform.yaml`
-  (test 4) and the `image:` section of [`YAML_SCHEMA.md`](./YAML_SCHEMA.md).
-- **A function that produces too many outputs to author by hand**: use
-  snapshot/approval mode. See `examples/snapshot_approval.yaml`.
-- **Loops, property checks, intermediate-value assertions**: CTL-native
-  escape hatch. See [`TESTKIT_API.md`](./TESTKIT_API.md).
-- **Structured CI output**:
-  ```
-  ctltest --reporter tap    tests/
-  ctltest --reporter junit --output junit.xml tests/
-  ```
-  See [`CLI.md`](./CLI.md) for the full flag reference.
-
-## Tips for authoring from here
-
-- Start with `oracle.inline` + tight `abs`. Loosen only when you hit real
-  libm drift; the first failure diagnostic already reports the ULP error,
-  so you can decide based on observation instead of guessing.
-- Full struct literals only in v1. Every field of a struct input/output
-  must appear. See [`YAML_SCHEMA.md`](./YAML_SCHEMA.md) "Values & types".
-- Snapshot mode is gated. First recording needs both the env var and a
-  per-test `writable: true`; see [`CLI.md`](./CLI.md) "Snapshot flags".

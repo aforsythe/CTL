@@ -1,47 +1,56 @@
-# `testkit.ctl` API reference
+# Tests written in CTL
 
-`testkit` is the CTL-side surface of ctltest's escape hatch. Use it when
-YAML can't express what you need -- loops, property checks, assertions on
-intermediate values inside a multi-stage computation, access to private
-module helpers not exposed in the public API.
+Most tests list some inputs and the right answers in a YAML file. Sometimes that
+is not enough. You can write a test in CTL when you want to:
 
-See [`QUICKSTART.md`](./QUICKSTART.md) for the YAML side, and
-[`examples/escape_hatch/`](../examples/escape_hatch/) for a working
-example.
+- use a loop
+- check a rule and not exact numbers, such as "it never goes down"
+- look at a value partway through a calculation
 
----
+If you can write down the inputs and the answers, an `inline` test is shorter, and its
+messages say more. See
+[Giving the expected answer](./YAML_SCHEMA.md#giving-the-expected-answer).
 
-## File layout
+There is a complete example in [`test_example.ctl`](../examples/test_example.ctl)
+and [`tests_in_ctl.yaml`](../examples/tests_in_ctl.yaml).
 
-A CTL-native test lives in a `.ctl` file whose basename starts with
-`test_`. Each zero-argument `void` function whose name starts with
-`test_` is a separate test case.
+## Write one
+
+You need two files. The first is a CTL file with the tests in it:
 
 ```ctl
-// tests/test_mymodule.ctl
+// test_mymodule.ctl
 ctlversion 1;
 
-import "testkit";
-import "mymodule";
+import "testkit";          // comes with ctltest
+import "mymodule";         // the code to test
 
 namespace test_mymodule
 {
 
+// Doubling k should double the answer.
 void
-test_identity_is_identity()
+test_scale_doubles()
 {
-    testkit::expect_near_f(mymodule::identity_f(0.25), 0.25, 1e-7);
+    for (int i = 0; i <= 10; i = i + 1)
+    {
+        float k = i;
+        testkit::expect_near_f(mymodule::scale(1.5, 2.0 * k),
+                               2.0 * mymodule::scale(1.5, k), 1e-6);
+    }
 }
 
 } // namespace test_mymodule
 ```
 
-You also need a companion YAML entry that tells ctltest to dispatch it:
+Each test is a function that takes no inputs and returns `void`.
+
+The second is a YAML file that lists which functions to run:
 
 ```yaml
-# tests/ctl_tests.yaml
+# ctl_tests.yaml
 version: 1
-suite: ctl-native-tests
+suite: tests_in_ctl
 
 modules:
   - test_mymodule
@@ -50,116 +59,60 @@ module_paths:
   - .
 
 tests:
-  - id: identity_is_identity
-    mode: ctl_native
-    function: test_mymodule::test_identity_is_identity
+  - id: scale_doubles
+    mode: ctl_native        # the test is written in CTL
+    function: test_mymodule::test_scale_doubles
 ```
 
-`ctl_native` mode forbids `inputs:` and `oracle:` -- the body is the
-oracle.
+There is no `inputs` or `oracle`, because the CTL code does the checking.
 
-## Imported symbols
+**Add an entry here for every new test.** `ctltest` runs only the functions you
+list. It does not look for others.
 
-A module that does `import "testkit";` gets the following functions in
-the `testkit::` namespace:
+Starting the names with `test_` is a good habit, but you do not have to.
 
-### `testkit::expect_near_f(float actual, float expected, float abs_tol)`
+## The functions you can call
 
-Record an assertion that `|actual - expected| <= abs_tol`. Always
-records -- a passing assertion is captured so reporters can show what
-ran, not just what failed.
+### `testkit::expect_near_f(got, expected, limit)`
+
+Checks that two numbers are close. It passes if they differ by no more than
+`limit`.
 
 ```ctl
-testkit::expect_near_f(f(0.0), 0.0, 1e-7);
+testkit::expect_near_f(mymodule::scale(1.5, 2.0), 3.0, 1e-6);
 ```
 
-### `testkit::expect_true(bool cond)`
+### `testkit::expect_true(condition)`
 
-Record an assertion that `cond` is true.
+Checks that something is true.
 
 ```ctl
-testkit::expect_true(linear[0] > 0.03);
-testkit::expect_true(linear[0] < 0.04);
+testkit::expect_true(current >= previous);
 ```
 
-## What counts as a test
+These are the only two for now. To compare three numbers, call `expect_near_f`
+three times. The `tolerance` in the YAML file is not used here, so give each
+check its own limit.
 
-- The file basename must start with `test_`.
-- The function must live in a CTL module, take zero arguments, and
-  return `void`.
-- The function name must start with `test_`.
-- The function must be invocable at uniform lane count 1 -- CTL-native
-  tests run at `callFunction(1)` with no input arguments.
+## If it fails
 
-`testkit::*` calls inside helper functions are fine; assertions get
-attributed to the enclosing test function that made the CTL call that
-ran them (because the assertions ride on the per-thread TestKit buffer
-drained after `callFunction(1)` returns).
+```
+[FAIL] encode_then_decode
+    at assertion[1]: expected 0.05, got 0.0641784 [abs=1.418e-02 rel=0.000e+00 ulp=0] (tol: test.ctl_native.testkit)
+```
 
-## What happens at runtime
+`assertion[1]` is the second check that ran, counting from 0. In a loop, that is
+the second time around. The `rel` and `ulp` numbers are not worked out for these
+tests, so they are always 0.
 
-Each call goes through:
+- All the checks run, even after one fails.
+- A test that does not call either function fails, because it checked nothing.
+- If the CTL code stops with an error, such as reading past the end of an array,
+  the test fails and shows the error.
 
-1. The framework instantiates an interpreter via `newTestInterpreter()`.
-2. The testkit CTL module source is preloaded inline -- you don't need a
-   `module_paths:` entry for testkit itself.
-3. The testkit functions dispatch to SimdCFuncs which append structured
-   records to a per-thread buffer.
-4. After `callFunction(1)` returns, the host drains the buffer. Each
-   assertion becomes a `Diagnostic` reported through the same pipeline
-   as YAML oracle mismatches.
-5. A passing assertion records `passed = true` and contributes to the
-   test's "N assertions ran" summary.
-6. A failing assertion records `passed = false` and fails the test.
-7. An uncaught CTL runtime exception (div-by-zero, OOB index, etc.) is
-   caught by the host and becomes a single `Assertion{kind = Fail,
-   message = <exception text>}` that fails the test.
+## Good to know
 
-Nothing is parsed out of stdout. Earlier community attempts (the
-aces-unittest-test project) used stdout greps, which cannot carry
-tolerances, structs, or diagnostics. `testkit` is the structured
-replacement.
-
-## Not yet supported
-
-v1.1's escape hatch is deliberately minimal. The following are planned
-but not shipped:
-
-- Vector / struct assertion variants: `expect_near_f3`, `expect_near_struct`.
-  Use a helper that calls `expect_near_f` component-wise for now.
-- `fail(string)` / `skip(string)` / `set_tolerance(float)` /
-  `description(string)` / `tag(string)`. The plan's full surface --
-  work item tracked.
-- ULP-based scalar assertions: `expect_near_ulp_f`. Use abs for now and
-  check the reporter output to see the observed ULP error.
-- Integer / bool equality helpers beyond `expect_true`.
-
-Each missing variant is ~20 lines of glue: a SimdCFunc in
-`moduletest/lib/TestKit.cc`, a FunctionType declaration, and a CTL-side
-wrapper appended to the embedded testkit module source.
-
-## Pitfalls
-
-- **The file basename matters.** A file named `my_checks.ctl` will not
-  be picked up; it must start with `test_`.
-- **Function name matters too.** A function named `check_linearity()`
-  in a `test_*.ctl` file is not a test -- it's just a helper.
-- **No arguments.** A test function that takes arguments will fail
-  dispatch. If you need parameterization, use a YAML `sweep` oracle, or
-  author a loop in the body with `for`.
-- **Tests run at lane 1.** Don't write tests that rely on varying
-  behavior; assertions read lane 0 only. Exercise varying dispatch
-  through sweep or image mode instead.
-- **Thread locality.** The assertion buffer is per-thread. Don't spawn
-  CTL threads inside a test -- all reachable code runs on the thread
-  that called `callFunction(1)`.
-
-## Further reading
-
-- [`examples/escape_hatch/test_mymodule.ctl`](../examples/escape_hatch/test_mymodule.ctl)
-  -- a worked example showing the three idioms (roundtrip, property
-  check, intermediate-value assertion).
-- [`lib/TestKit.cc`](../lib/TestKit.cc) -- the host-side registrar.
-  Contains the embedded testkit CTL source at `kTestKitSource`.
-- [`ARCHITECTURE.md`](./ARCHITECTURE.md) -- how the escape hatch slots
-  into the framework's overall shape.
+- To share code between tests, put it in a function of its own. You can call the
+  `testkit` functions from there too.
+- The code runs one value at a time. To check that a function works on many
+  values at once, as it does on an image, use `mode: sweep` or `mode: image`.
